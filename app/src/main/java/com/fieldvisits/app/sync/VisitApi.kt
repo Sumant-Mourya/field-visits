@@ -1,0 +1,17 @@
+package com.fieldvisits.app.sync
+
+import com.fieldvisits.app.data.Visit
+
+/** The backend, as the app sees it. */
+interface VisitApi {
+    /**
+     * Sends one visit, with its photo if it has one. Must be idempotent on [Visit.id]:
+     * sending the same visit twice stores it once.
+     *
+     * @throws java.io.IOException when the request or its reply is lost on the network.
+     * @throws ServerException when the server answers with an error.
+     */
+    suspend fun upload(visit: Visit)
+}
+
+class ServerException(val code: Int) : Exception("Server error ($code)")

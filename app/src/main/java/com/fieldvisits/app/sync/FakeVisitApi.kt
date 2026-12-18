@@ -1,0 +1,53 @@
+package com.fieldvisits.app.sync
+
+import com.fieldvisits.app.data.Visit
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.random.Random
+
+/**
+ * A stand-in for the real backend that runs inside the app, and behaves like a field network:
+ *
+ * - With "no signal" switched on, every request fails before it reaches the server.
+ * - At [FakeServerSettings.failureRate], a request fails in one of two ways: the server answers
+ *   503, or the server saves the visit but the reply is lost on the way back. The second case is
+ *   why uploads are keyed by visit id: the retry must not store the visit a second time.
+ *
+ * It keeps what it received in memory only, so it starts empty each time the app starts.
+ */
+class FakeVisitApi(
+    private val settings: () -> FakeServerSettings,
+    private val random: Random = Random.Default,
+) : VisitApi {
+
+    private val received = ConcurrentHashMap<String, Visit>()
+    private val _receivedCount = MutableStateFlow(0)
+
+    /** How many different visits the server holds. */
+    val receivedCount: StateFlow<Int> = _receivedCount.asStateFlow()
+
+    override suspend fun upload(visit: Visit) {
+        val current = settings()
+        delay(current.latencyMs + if (visit.photoPath != null) PHOTO_UPLOAD_MS else 0)
+        if (current.offline) throw IOException("No signal")
+        if (random.nextFloat() < current.failureRate) {
+            if (random.nextBoolean()) throw ServerException(503)
+            store(visit)
+            throw IOException("Connection dropped before the server replied")
+        }
+        store(visit)
+    }
+
+    private fun store(visit: Visit) {
+        received[visit.id] = visit
+        _receivedCount.value = received.size
+    }
+
+    private companion object {
+        const val PHOTO_UPLOAD_MS = 600L
+    }
+}
