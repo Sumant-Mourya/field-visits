@@ -1,6 +1,8 @@
 package com.fieldvisits.app.ui.log
 
 import com.fieldvisits.app.data.Outcome
+import com.fieldvisits.app.data.VisitLocation
+import com.fieldvisits.app.location.LocationProblem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -9,16 +11,26 @@ import org.junit.Test
 
 class VisitFormValidatorTest {
 
-    @Test
-    fun `a shop name and an outcome are enough`() {
-        val errors = VisitFormValidator.validate("Sharma General Store", Outcome.ORDER_PLACED, note = "")
+    private val photo = "/photos/shop.jpg"
+    private val here = VisitLocation(latitude = 28.6139, longitude = 77.209, accuracyMeters = 8f, capturedAt = 1_000)
 
-        assertTrue(errors.isValid)
+    private fun validate(
+        shopName: String = "Sharma General Store",
+        outcome: Outcome? = Outcome.ORDER_PLACED,
+        note: String = "",
+        photoPath: String? = photo,
+        location: VisitLocation? = here,
+        problem: LocationProblem? = null,
+    ) = VisitFormValidator.validate(shopName, outcome, note, photoPath, location, problem)
+
+    @Test
+    fun `a shop name, an outcome, a photo and its location are enough`() {
+        assertTrue(validate().isValid)
     }
 
     @Test
     fun `a blank shop name is an error`() {
-        val errors = VisitFormValidator.validate("   ", Outcome.NO_ORDER, note = "")
+        val errors = validate(shopName = "   ", outcome = Outcome.NO_ORDER)
 
         assertFalse(errors.isValid)
         assertEquals("Enter the shop name", errors.shopName)
@@ -26,7 +38,7 @@ class VisitFormValidatorTest {
 
     @Test
     fun `an outcome must be chosen`() {
-        val errors = VisitFormValidator.validate("Sharma General Store", outcome = null, note = "")
+        val errors = validate(outcome = null)
 
         assertEquals("Choose how the visit went", errors.outcome)
         assertNull(errors.shopName)
@@ -34,8 +46,32 @@ class VisitFormValidatorTest {
 
     @Test
     fun `a note over the limit is an error`() {
-        val errors = VisitFormValidator.validate("Sharma", Outcome.FOLLOW_UP, note = "x".repeat(VisitFormValidator.MAX_NOTE + 1))
+        assertFalse(validate(note = "x".repeat(VisitFormValidator.MAX_NOTE + 1)).isValid)
+    }
+
+    @Test
+    fun `the photo is required`() {
+        val errors = validate(photoPath = null, location = null)
 
         assertFalse(errors.isValid)
+        assertEquals("Take a photo of the shop front", errors.photo)
+        // Location is taken with the photo, so only the photo error shows.
+        assertNull(errors.location)
+    }
+
+    @Test
+    fun `a photo without its location can't be saved yet`() {
+        val errors = validate(location = null)
+
+        assertFalse(errors.isValid)
+        assertEquals("Still getting your location", errors.location)
+    }
+
+    @Test
+    fun `a mock location is refused`() {
+        val errors = validate(location = null, problem = LocationProblem.MOCKED)
+
+        assertFalse(errors.isValid)
+        assertEquals(LocationProblem.MOCKED.message, errors.location)
     }
 }

@@ -5,6 +5,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +33,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.LocationOff
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
@@ -55,6 +60,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -75,6 +81,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,6 +94,8 @@ import com.fieldvisits.app.sync.FakeServerSettings
 import com.fieldvisits.app.ui.common.OutcomeLabel
 import com.fieldvisits.app.ui.common.ShopThumbnail
 import com.fieldvisits.app.ui.common.SyncBadge
+import com.fieldvisits.app.ui.common.accuracyLabel
+import com.fieldvisits.app.ui.common.coordinates
 import com.fieldvisits.app.ui.common.colors
 import com.fieldvisits.app.ui.common.formatTime
 import com.fieldvisits.app.ui.common.formatToday
@@ -485,6 +494,10 @@ private fun VisitDetailSheet(visit: Visit, onDismiss: () -> Unit, onRetry: () ->
             visit.syncedAt?.let { DetailRow("Reached the server", formatTime(it)) }
             visit.lastSyncError?.let { DetailRow("Last error", it) }
             DetailRow("Visit ID", visit.id.take(8))
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(12.dp))
+            LocationDetail(visit)
             if (visit.syncStatus != SyncStatus.SYNCED) {
                 Spacer(Modifier.height(16.dp))
                 FilledTonalButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
@@ -493,6 +506,49 @@ private fun VisitDetailSheet(visit: Visit, onDismiss: () -> Unit, onRetry: () ->
                     Text("Retry now")
                 }
             }
+        }
+    }
+}
+
+/** Where the photo was taken, with a link out to a maps app to check it against the shop. */
+@Composable
+private fun LocationDetail(visit: Visit) {
+    val context = LocalContext.current
+    val location = visit.location
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            if (location != null) Icons.Rounded.LocationOn else Icons.Rounded.LocationOff,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Location", style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (location != null) "${location.coordinates()}  ·  ${location.accuracyLabel()}" else "Not recorded",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (location != null) {
+                Text(
+                    "GPS fix at ${formatTime(location.capturedAt)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (location != null) {
+            TextButton(onClick = {
+                val label = Uri.encode(visit.shopName)
+                val geo = Uri.parse("geo:${location.latitude},${location.longitude}?q=${location.latitude},${location.longitude}($label)")
+                val web = Uri.parse("https://www.google.com/maps/search/?api=1&query=${location.latitude},${location.longitude}")
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, geo))
+                } catch (e: ActivityNotFoundException) {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, web)) }
+                }
+            }) { Text("Open map") }
         }
     }
 }

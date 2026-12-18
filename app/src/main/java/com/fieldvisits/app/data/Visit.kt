@@ -1,8 +1,10 @@
 package com.fieldvisits.app.data
 
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import java.io.Serializable
 
 /** How the visit went. Stored by name: reordering is safe, renaming needs a migration. */
 enum class Outcome { ORDER_PLACED, FOLLOW_UP, NO_ORDER, SHOP_CLOSED }
@@ -25,11 +27,29 @@ data class Visit(
     val shopName: String,
     val outcome: Outcome,
     val note: String,
-    /** Absolute path of the shop-front photo in app storage, if one was taken. */
+    /**
+     * Absolute path of the shop-front photo in app storage. Every new visit has one (taken with the
+     * camera, never picked from the gallery); it is null only for visits logged before it was required.
+     */
     val photoPath: String?,
+    /** Where the phone was when the photo was taken. Null only for visits logged before version 2. */
+    @Embedded(prefix = "location_") val location: VisitLocation? = null,
     val createdAt: Long,
     val syncStatus: SyncStatus = SyncStatus.PENDING,
     val syncAttempts: Int = 0,
     val lastSyncError: String? = null,
     val syncedAt: Long? = null,
 )
+
+/**
+ * A GPS fix taken on the phone at the moment the shop photo was taken. GPS needs no mobile signal,
+ * so this works offline too. Serializable so the form can keep it across Android killing the app.
+ */
+data class VisitLocation(
+    val latitude: Double,
+    val longitude: Double,
+    /** Radius in metres within which the phone is 68% likely to be. */
+    val accuracyMeters: Float,
+    /** When the fix was taken (epoch millis). */
+    val capturedAt: Long,
+) : Serializable

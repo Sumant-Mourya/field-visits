@@ -16,7 +16,12 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.fieldvisits.app.FieldVisitsApp
 import com.fieldvisits.app.data.Outcome
 import com.fieldvisits.app.data.PhotoStore
+import com.fieldvisits.app.data.VisitLocation
 import com.fieldvisits.app.data.VisitRepository
+import com.fieldvisits.app.location.LocationProblem
+import com.fieldvisits.app.location.LocationReader
+import com.fieldvisits.app.location.LocationResult
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -26,12 +31,16 @@ import java.io.File
 /**
  * The form's state lives in [SavedStateHandle], so a half-filled visit survives Android killing
  * the app in the background, which is common when the camera app is opened on a low-end phone.
+ *
+ * The photo must come from the camera, and a fresh GPS fix is taken each time one is taken, so the
+ * visit records where the agent was when they photographed the shop.
  */
 @OptIn(SavedStateHandleSaveableApi::class)
 class LogVisitViewModel(
     savedStateHandle: SavedStateHandle,
     private val repository: VisitRepository,
     private val photos: PhotoStore,
+    private val locations: LocationReader,
 ) : ViewModel() {
 
     var shopName by savedStateHandle.saveable { mutableStateOf("") }
@@ -42,6 +51,13 @@ class LogVisitViewModel(
         private set
     var photoPath by savedStateHandle.saveable { mutableStateOf<String?>(null) }
         private set
+    var location by savedStateHandle.saveable { mutableStateOf<VisitLocation?>(null) }
+        private set
+    var locationProblem by savedStateHandle.saveable { mutableStateOf<LocationProblem?>(null) }
+        private set
+    var isLocating by mutableStateOf(false)
+        private set
+    private var locateJob: Job? = null
 
     /** Errors appear after the first save attempt, not while the agent is still typing. */
     var showErrors by savedStateHandle.saveable { mutableStateOf(false) }
@@ -55,8 +71,13 @@ class LogVisitViewModel(
     private val savedEvents = Channel<Unit>(Channel.BUFFERED)
     val saved: Flow<Unit> = savedEvents.receiveAsFlow()
 
+    init {
+        // Android killed the app while a fix was being taken: start it again.
+        if (photoPath != null && location == null && locationProblem == null) locate()
+    }
+
     val errors: VisitFormErrors
-        get() = VisitFormValidator.validate(shopName, outcome, note)
+        get() = VisitFormValidator.validate(shopName, outcome, note, photoPath, location, locationProblem)
 
     val hasChanges: Boolean
         get() = shopName.isNotBlank() || outcome != null || note.isNotBlank() || photoPath != null
@@ -82,17 +103,46 @@ class LogVisitViewModel(
     fun onPhotoCaptured(success: Boolean) {
         val path = captureInProgress ?: return
         captureInProgress = null
-        if (success && File(path).length() > 0) replacePhoto(path) else photos.delete(path)
-    }
-
-    fun onPhotoPicked(uri: Uri?) {
-        if (uri == null) return
-        viewModelScope.launch {
-            runCatching { photos.importFrom(uri) }.onSuccess { replacePhoto(it.absolutePath) }
+        if (success && File(path).length() > 0) {
+            replacePhoto(path)
+            locate()
+        } else {
+            photos.delete(path)
         }
     }
 
-    fun removePhoto() {
+    /** Takes a fresh fix for the current photo. Also the "Try again" action. */
+    fun locate() {
+        if (photoPath == null) return
+        locateJob?.cancel()
+        location = null
+        locationProblem = null
+        isLocating = true
+        locateJob = viewModelScope.launch {
+            when (val result = locations.current()) {
+                is LocationResult.Found -> location = result.location
+                is LocationResult.Failed -> locationProblem = result.problem
+            }
+            isLocating = false
+        }
+    }
+
+    /**
+     * The agent may have come back from settings having allowed location or switched it on, or
+     * answered the permission dialog: try again if that was what was missing.
+     */
+    fun onLocationSettingsMayHaveChanged() {
+        val problem = locationProblem
+        if (problem == LocationProblem.NO_PERMISSION || problem == LocationProblem.LOCATION_OFF) locate()
+    }
+
+    fun hasLocationPermission(): Boolean = locations.hasPermission()
+
+    private fun removePhoto() {
+        locateJob?.cancel()
+        isLocating = false
+        location = null
+        locationProblem = null
         photos.delete(photoPath)
         photoPath = null
     }
@@ -101,10 +151,12 @@ class LogVisitViewModel(
         if (isSaving) return
         showErrors = true
         val chosenOutcome = outcome
-        if (!errors.isValid || chosenOutcome == null) return
+        val photo = photoPath
+        val where = location
+        if (!errors.isValid || chosenOutcome == null || photo == null || where == null) return
         isSaving = true
         viewModelScope.launch {
-            repository.logVisit(shopName, chosenOutcome, note, photoPath)
+            repository.logVisit(shopName, chosenOutcome, note, photo, where)
             savedEvents.send(Unit)
         }
     }
@@ -123,7 +175,12 @@ class LogVisitViewModel(
         val Factory = viewModelFactory {
             initializer {
                 val container = (this[APPLICATION_KEY] as FieldVisitsApp).container
-                LogVisitViewModel(createSavedStateHandle(), container.repository, container.photoStore)
+                LogVisitViewModel(
+                    createSavedStateHandle(),
+                    container.repository,
+                    container.photoStore,
+                    container.locationReader,
+                )
             }
         }
     }

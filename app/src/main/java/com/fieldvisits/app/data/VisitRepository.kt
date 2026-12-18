@@ -28,13 +28,20 @@ class VisitRepository(
             dao.observeBetween(today.startMillis(zone), today.plusDays(1).startMillis(zone))
         }
 
-    suspend fun logVisit(shopName: String, outcome: Outcome, note: String, photoPath: String?): Visit {
+    suspend fun logVisit(
+        shopName: String,
+        outcome: Outcome,
+        note: String,
+        photoPath: String,
+        location: VisitLocation,
+    ): Visit {
         val visit = Visit(
             id = UUID.randomUUID().toString(),
             shopName = shopName.trim(),
             outcome = outcome,
             note = note.trim(),
             photoPath = photoPath,
+            location = location,
             createdAt = now(),
         )
         dao.insert(visit)

@@ -43,12 +43,15 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.fieldvisits.app.data.Outcome
 import com.fieldvisits.app.data.SyncStatus
+import com.fieldvisits.app.data.VisitLocation
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Locale
+import kotlin.math.roundToInt
 
 val Outcome.label: String
     get() = when (this) {
@@ -177,3 +180,8 @@ fun formatTime(millis: Long): String =
     Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(timeFormat)
 
 fun formatToday(): String = LocalDate.now().format(dayFormat)
+
+/** 5 decimal places is about 1 m, finer than any phone GPS fix. */
+fun VisitLocation.coordinates(): String = String.format(Locale.US, "%.5f, %.5f", latitude, longitude)
+
+fun VisitLocation.accuracyLabel(): String = "±${accuracyMeters.roundToInt()} m"

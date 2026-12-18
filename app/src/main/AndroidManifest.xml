@@ -4,9 +4,17 @@
     <!-- Shows the "no signal" banner. WorkManager also needs it for its network constraint. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- The photo is optional, so phones without a camera can still install the app. -->
+    <!-- Every visit records where the shop photo was taken. GPS works without mobile signal. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- Every visit needs a shop-front photo from the camera. -->
     <uses-feature
         android:name="android.hardware.camera"
+        android:required="true" />
+    <!-- The network location provider is used if a phone has no GPS. -->
+    <uses-feature
+        android:name="android.hardware.location.gps"
         android:required="false" />
 
     <application

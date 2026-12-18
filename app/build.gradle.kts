@@ -36,6 +36,9 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+
+    // MigrationTest reads the exported schemas to build a version 1 database and upgrade it.
+    sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
 }
 
 ksp {
@@ -72,4 +75,5 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation(libs.androidx.room.testing)
 }

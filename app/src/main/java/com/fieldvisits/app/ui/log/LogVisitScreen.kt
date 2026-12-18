@@ -1,9 +1,13 @@
 package com.fieldvisits.app.ui.log
 
+import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -29,9 +33,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.LocationOff
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -63,14 +67,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.fieldvisits.app.data.Outcome
+import com.fieldvisits.app.data.VisitLocation
+import com.fieldvisits.app.location.LocationProblem
+import com.fieldvisits.app.ui.common.accuracyLabel
+import com.fieldvisits.app.ui.common.coordinates
 import com.fieldvisits.app.ui.common.icon
 import com.fieldvisits.app.ui.common.label
 import kotlinx.coroutines.launch
@@ -92,8 +105,49 @@ fun LogVisitRoute(
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         viewModel.onPhotoCaptured(ok)
     }
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        viewModel.onPhotoPicked(uri)
+
+    // Location is asked for as soon as the form opens: every visit needs it.
+    val activity = LocalActivity.current
+    val context = LocalContext.current
+    var locationBlocked by rememberSaveable { mutableStateOf(false) }
+    var askedForLocation by rememberSaveable { mutableStateOf(false) }
+    val askForLocation = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        if (result.values.any { it }) {
+            viewModel.onLocationSettingsMayHaveChanged()
+        } else if (activity != null &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION)
+        ) {
+            // "Don't ask again": only the app's settings page can grant it now.
+            locationBlocked = true
+        }
+    }
+    val locationPermissions = arrayOf(
+        Manifest.permission.ACCESS_FINE_LOCATION,
+        Manifest.permission.ACCESS_COARSE_LOCATION,
+    )
+    LaunchedEffect(Unit) {
+        if (!askedForLocation && !viewModel.hasLocationPermission()) {
+            askedForLocation = true
+            askForLocation.launch(locationPermissions)
+        }
+    }
+    // Back from the settings app, location may now be allowed or switched on.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.onLocationSettingsMayHaveChanged() }
+
+    val fixLocation = { problem: LocationProblem ->
+        when (problem) {
+            LocationProblem.NO_PERMISSION -> if (locationBlocked) {
+                context.startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+                )
+            } else {
+                askForLocation.launch(locationPermissions)
+            }
+            LocationProblem.LOCATION_OFF -> context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            LocationProblem.NO_FIX, LocationProblem.MOCKED -> viewModel.locate()
+        }
     }
 
     val leave = { if (viewModel.hasChanges) confirmDiscard = true else onDone(false) }
@@ -106,6 +160,9 @@ fun LogVisitRoute(
         outcome = viewModel.outcome,
         note = viewModel.note,
         photoPath = viewModel.photoPath,
+        location = viewModel.location,
+        locationProblem = viewModel.locationProblem,
+        isLocating = viewModel.isLocating,
         errors = errors,
         isSaving = viewModel.isSaving,
         snackbarHostState = snackbarHostState,
@@ -120,10 +177,7 @@ fun LogVisitRoute(
                 scope.launch { snackbarHostState.showSnackbar("No camera app on this phone") }
             }
         },
-        onPickPhoto = {
-            pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        },
-        onRemovePhoto = viewModel::removePhoto,
+        onFixLocation = fixLocation,
         onSave = viewModel::save,
         onClose = leave,
     )
@@ -154,6 +208,9 @@ private fun LogVisitScreen(
     outcome: Outcome?,
     note: String,
     photoPath: String?,
+    location: VisitLocation?,
+    locationProblem: LocationProblem?,
+    isLocating: Boolean,
     errors: VisitFormErrors,
     isSaving: Boolean,
     snackbarHostState: SnackbarHostState,
@@ -161,8 +218,7 @@ private fun LogVisitScreen(
     onOutcomeSelected: (Outcome) -> Unit,
     onNoteChange: (String) -> Unit,
     onTakePhoto: () -> Unit,
-    onPickPhoto: () -> Unit,
-    onRemovePhoto: () -> Unit,
+    onFixLocation: (LocationProblem) -> Unit,
     onSave: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -251,13 +307,17 @@ private fun LogVisitScreen(
                 )
             }
 
-            FormSection(title = "Shop front photo", optional = true) {
-                PhotoField(
-                    photoPath = photoPath,
-                    onTakePhoto = onTakePhoto,
-                    onPickPhoto = onPickPhoto,
-                    onRemovePhoto = onRemovePhoto,
-                )
+            FormSection(title = "Shop front photo", error = errors.photo) {
+                PhotoField(photoPath = photoPath, isError = errors.photo != null, onTakePhoto = onTakePhoto)
+                if (photoPath != null) {
+                    LocationRow(
+                        location = location,
+                        problem = locationProblem,
+                        isLocating = isLocating,
+                        isError = errors.location != null,
+                        onFix = onFixLocation,
+                    )
+                }
             }
         }
     }
@@ -285,36 +345,30 @@ private fun FormSection(
     }
 }
 
+/** Camera only: a picture from the gallery could be old, or of a shop the agent never visited. */
 @Composable
-private fun PhotoField(
-    photoPath: String?,
-    onTakePhoto: () -> Unit,
-    onPickPhoto: () -> Unit,
-    onRemovePhoto: () -> Unit,
-) {
+private fun PhotoField(photoPath: String?, isError: Boolean, onTakePhoto: () -> Unit) {
     if (photoPath == null) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(
-                onClick = onTakePhoto,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(52.dp),
-            ) {
-                Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Take photo")
-            }
-            OutlinedButton(
-                onClick = onPickPhoto,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(52.dp),
-            ) {
-                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Gallery")
+        OutlinedButton(
+            onClick = onTakePhoto,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(
+                1.dp,
+                if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(120.dp),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(28.dp))
+                Spacer(Modifier.height(6.dp))
+                Text("Take photo", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Camera only. Your location is saved with it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     } else {
@@ -328,17 +382,78 @@ private fun PhotoField(
                     .aspectRatio(4f / 3f)
                     .clip(RoundedCornerShape(16.dp)),
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            FilledTonalIconButton(
+                onClick = onTakePhoto,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(10.dp),
             ) {
-                FilledTonalIconButton(onClick = onTakePhoto) {
-                    Icon(Icons.Rounded.PhotoCamera, contentDescription = "Retake photo")
+                Icon(Icons.Rounded.PhotoCamera, contentDescription = "Retake photo")
+            }
+        }
+    }
+}
+
+/** Where the photo was taken: a fresh GPS fix, which works without mobile signal. */
+@Composable
+private fun LocationRow(
+    location: VisitLocation?,
+    problem: LocationProblem?,
+    isLocating: Boolean,
+    isError: Boolean,
+    onFix: (LocationProblem) -> Unit,
+) {
+    val failed = problem != null && !isLocating
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (failed) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = if (failed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            when {
+                isLocating -> CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                location != null -> Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                else -> Icon(Icons.Rounded.LocationOff, contentDescription = null)
+            }
+            Column(Modifier.weight(1f)) {
+                val title = when {
+                    isLocating -> "Getting your location…"
+                    location != null -> "Location saved with the photo"
+                    problem != null -> problem.message
+                    else -> "Location not taken yet"
                 }
-                FilledTonalIconButton(onClick = onRemovePhoto) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "Remove photo")
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isError && !failed && location == null) MaterialTheme.colorScheme.error else Color.Unspecified,
+                )
+                val detail = when {
+                    isLocating -> "GPS works without mobile signal"
+                    location != null -> "${location.coordinates()}  ·  ${location.accuracyLabel()}"
+                    else -> null
+                }
+                if (detail != null) {
+                    Text(
+                        detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (failed && problem != null) {
+                TextButton(onClick = { onFix(problem) }) {
+                    Text(
+                        when (problem) {
+                            LocationProblem.NO_PERMISSION -> "Allow"
+                            LocationProblem.LOCATION_OFF -> "Turn on"
+                            LocationProblem.NO_FIX, LocationProblem.MOCKED -> "Try again"
+                        },
+                    )
                 }
             }
         }

@@ -5,6 +5,7 @@ import androidx.work.WorkManager
 import com.fieldvisits.app.data.AppDatabase
 import com.fieldvisits.app.data.PhotoStore
 import com.fieldvisits.app.data.VisitRepository
+import com.fieldvisits.app.location.LocationReader
 import com.fieldvisits.app.sync.ConnectivityObserver
 import com.fieldvisits.app.sync.FakeServerSettingsStore
 import com.fieldvisits.app.sync.FakeVisitApi
@@ -25,6 +26,7 @@ class AppContainer(context: Context) {
     val syncScheduler = SyncScheduler(WorkManager.getInstance(appContext))
     val connectivity = ConnectivityObserver(appContext)
     val photoStore = PhotoStore(appContext)
+    val locationReader = LocationReader(appContext)
     val repository = VisitRepository(database.visitDao(), syncScheduler)
     val syncEngine = SyncEngine(store = repository, api = fakeApi)
 }

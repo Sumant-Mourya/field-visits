@@ -82,7 +82,8 @@ class VisitDaoTest {
         shopName = "Shop $id",
         outcome = Outcome.FOLLOW_UP,
         note = "Owner asked to come back on Monday",
-        photoPath = null,
+        photoPath = "/photos/$id.jpg",
+        location = VisitLocation(latitude = 28.6139, longitude = 77.209, accuracyMeters = 8f, capturedAt = createdAt),
         createdAt = createdAt,
     )
 }
