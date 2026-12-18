@@ -15,15 +15,16 @@ Kotlin · Jetpack Compose (Material 3) · Room · WorkManager · Coil
   <img src="docs/screenshots/test-panel.png" width="190" alt="Test panel for the fake server">
 </p>
 
-**Demo video (2 min):** [docs/demo.mp4](docs/demo.mp4). Recorded on an API 35 emulator, before
-the photo and location became required (so the form in it still shows them as optional):
+**Demo video (3 min):** [docs/demo.mp4](docs/demo.mp4). Recorded on an API 35 emulator:
 
-1. Log a visit online with a photo. The fake server fails the first upload, it shows
-   *Not sent, will retry*, and WorkManager retries it 10 s later: *Synced*.
-2. Aeroplane mode on. Two more visits are logged and wait on the phone (*Waiting to sync*).
-3. The app is force-stopped and reopened. The visits are still there.
-4. Aeroplane mode off. The visits sync by themselves; one fails once and retries.
-5. The detail sheet shows 2 upload attempts, then the test panel.
+1. Open the form and allow location. Saving an empty form shows what's required, including
+   the shop photo.
+2. Fill it in and take the photo with the camera. The GPS location is saved with it. Save:
+   *Syncing*, then *Synced*.
+3. Aeroplane mode on. Two more visits are logged, each with a camera photo, and the location
+   still works with no signal. They wait on the phone (*Waiting to sync*).
+4. The app is force-stopped and reopened. The visits are still there.
+5. Aeroplane mode off. The visits sync by themselves.
 
 ## Run it
 
