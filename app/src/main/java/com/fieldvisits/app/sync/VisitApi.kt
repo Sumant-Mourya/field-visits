@@ -14,4 +14,10 @@ interface VisitApi {
     suspend fun upload(visit: Visit)
 }
 
-class ServerException(val code: Int) : Exception("Server error ($code)")
+class ServerException(val code: Int) : Exception("Server error ($code)") {
+    /**
+     * The server refused this request (a 4xx), so sending the same visit again gets the same
+     * answer. 408 (timeout) and 429 (too many requests) are the exceptions: they pass.
+     */
+    val isPermanent: Boolean get() = code in 400..499 && code != 408 && code != 429
+}

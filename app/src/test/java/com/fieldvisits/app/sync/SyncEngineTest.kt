@@ -154,6 +154,53 @@ class SyncEngineTest {
         assertEquals(SyncStatus.SYNCED, store["b"].syncStatus)
     }
 
+    @Test
+    fun `a visit the server refuses is marked rejected and not retried`() = runTest {
+        store.add(visit("bad", createdAt = 1))
+        store.add(visit("good", createdAt = 2))
+        api.failNext(ServerException(400))
+
+        val result = engine.syncPending()
+
+        assertEquals(SyncResult(synced = 1, failed = 0, skipped = 0, rejected = 1), result)
+        assertFalse("retrying a refused visit only drains the battery", result.needsRetry)
+        with(store["bad"]) {
+            assertEquals(SyncStatus.REJECTED, syncStatus)
+            assertEquals("Server error (400)", lastSyncError)
+        }
+        assertEquals(SyncStatus.SYNCED, store["good"].syncStatus)
+
+        val callsBefore = api.calls
+        engine.syncPending()
+        assertEquals("a rejected visit waits for the agent", callsBefore, api.calls)
+    }
+
+    @Test
+    fun `too many requests and timeouts are retried, not rejected`() = runTest {
+        store.add(visit("a"))
+        api.failNext(ServerException(429))
+
+        assertTrue(engine.syncPending().needsRetry)
+        assertEquals(SyncStatus.FAILED, store["a"].syncStatus)
+        assertFalse(ServerException(408).isPermanent)
+        assertFalse(ServerException(503).isPermanent)
+        assertTrue(ServerException(422).isPermanent)
+    }
+
+    @Test
+    fun `a rejected visit sent again by the agent gets through`() = runTest {
+        store.add(visit("a"))
+        api.failNext(ServerException(400))
+        engine.syncPending()
+
+        store.resend("a")
+        val result = engine.syncPending()
+
+        assertEquals(1, result.synced)
+        assertEquals(SyncStatus.SYNCED, store["a"].syncStatus)
+        assertEquals(2, store["a"].syncAttempts)
+    }
+
     private companion object {
         const val SYNC_TIME = 42_000L
     }
@@ -183,8 +230,9 @@ internal class InMemorySyncStore : SyncStore {
 
     operator fun get(id: String): Visit = visits.getValue(id)
 
-    override suspend fun unsynced() =
-        visits.values.filter { it.syncStatus != SyncStatus.SYNCED }.sortedBy { it.createdAt }
+    override suspend fun unsynced() = visits.values
+        .filter { it.syncStatus != SyncStatus.SYNCED && it.syncStatus != SyncStatus.REJECTED }
+        .sortedBy { it.createdAt }
 
     override suspend fun markSyncing(id: String) = update(id) { it.copy(syncStatus = SyncStatus.SYNCING) }
 
@@ -194,6 +242,14 @@ internal class InMemorySyncStore : SyncStore {
 
     override suspend fun markFailed(id: String, error: String) = update(id) {
         it.copy(syncStatus = SyncStatus.FAILED, syncAttempts = it.syncAttempts + 1, lastSyncError = error)
+    }
+
+    override suspend fun markRejected(id: String, error: String) = update(id) {
+        it.copy(syncStatus = SyncStatus.REJECTED, syncAttempts = it.syncAttempts + 1, lastSyncError = error)
+    }
+
+    fun resend(id: String) = update(id) {
+        if (it.syncStatus == SyncStatus.REJECTED) it.copy(syncStatus = SyncStatus.PENDING) else it
     }
 
     override suspend fun markPending(id: String) = update(id) {

@@ -53,7 +53,16 @@ class VisitRepository(
     override suspend fun markSyncing(id: String) = dao.markSyncing(id)
     override suspend fun markSynced(id: String, at: Long) = dao.markSynced(id, at)
     override suspend fun markFailed(id: String, error: String) = dao.markFailed(id, error)
+    override suspend fun markRejected(id: String, error: String) = dao.markRejected(id, error)
     override suspend fun markPending(id: String) = dao.markPending(id)
+
+    /** Sends a visit the server refused once more, e.g. after the server side was fixed. */
+    suspend fun resend(id: String) {
+        dao.resend(id)
+        scheduler.syncNow()
+    }
+
+    suspend fun photoPaths(): Set<String> = dao.photoPaths().toSet()
 }
 
 private fun LocalDate.startMillis(zone: ZoneId): Long = atStartOfDay(zone).toInstant().toEpochMilli()

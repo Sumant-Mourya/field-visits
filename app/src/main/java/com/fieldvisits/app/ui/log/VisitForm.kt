@@ -10,9 +10,12 @@ data class VisitFormErrors(
     val note: String? = null,
     val photo: String? = null,
     val location: String? = null,
+    /** Faking was detected on the phone (fake-GPS app, changed clock): nothing can be saved. */
+    val device: String? = null,
 ) {
     val isValid: Boolean
-        get() = shopName == null && outcome == null && note == null && photo == null && location == null
+        get() = shopName == null && outcome == null && note == null && photo == null && location == null &&
+            device == null
 }
 
 /**
@@ -32,6 +35,7 @@ object VisitFormValidator {
         photoPath: String?,
         location: VisitLocation?,
         locationProblem: LocationProblem?,
+        deviceProblem: LocationProblem? = null,
     ) = VisitFormErrors(
         shopName = when {
             shopName.isBlank() -> "Enter the shop name"
@@ -48,6 +52,7 @@ object VisitFormValidator {
             locationProblem != null -> locationProblem.message
             else -> "Still getting your location"
         },
+        device = deviceProblem?.message,
     )
 }
 
@@ -55,6 +60,9 @@ val LocationProblem.message: String
     get() = when (this) {
         LocationProblem.NO_PERMISSION -> "Allow location access to log this visit"
         LocationProblem.LOCATION_OFF -> "Turn on location to log this visit"
+        LocationProblem.PRECISE_NEEDED -> "Allow precise location to log this visit"
         LocationProblem.NO_FIX -> "Couldn't get a GPS fix. Step outside and try again."
-        LocationProblem.MOCKED -> "A mock location app is on. Turn it off to log this visit."
+        LocationProblem.NOT_PRECISE -> "Location isn't precise enough. Step outside and try again."
+        LocationProblem.MOCKED -> "A fake GPS app is on. Turn it off in Developer options to log visits."
+        LocationProblem.CLOCK_WRONG -> "The phone's clock doesn't match GPS time. Turn on automatic date and time."
     }

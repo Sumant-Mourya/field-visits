@@ -59,6 +59,19 @@ class LogVisitViewModel(
         private set
     private var locateJob: Job? = null
 
+    /**
+     * A fake-GPS app or a changed clock, seen at any point while the form is open. Until it is
+     * cleared by a clean check, the camera and saving are blocked.
+     */
+    var deviceProblem by savedStateHandle.saveable { mutableStateOf<LocationProblem?>(null) }
+        private set
+    var isCheckingDevice by mutableStateOf(false)
+        private set
+    private var checkJob: Job? = null
+
+    /** Shrinking the photo just taken. Saving waits for it, so the visit points at the final file. */
+    private var shrinkJob: Job? = null
+
     /** Errors appear after the first save attempt, not while the agent is still typing. */
     var showErrors by savedStateHandle.saveable { mutableStateOf(false) }
         private set
@@ -74,10 +87,35 @@ class LogVisitViewModel(
     init {
         // Android killed the app while a fix was being taken: start it again.
         if (photoPath != null && location == null && locationProblem == null) locate()
+        checkDevice()
+    }
+
+    /**
+     * Takes a fix as soon as the form opens, to catch a fake-GPS app or a changed clock before
+     * the agent takes the photo. It also warms up the GPS, so the fix with the photo comes faster.
+     */
+    fun checkDevice() {
+        if (!locations.hasPermission()) return
+        checkJob?.cancel()
+        isCheckingDevice = true
+        checkJob = viewModelScope.launch {
+            val result = locations.current()
+            val problem = (result as? LocationResult.Failed)?.problem
+            when {
+                problem?.isTampering == true -> {
+                    deviceProblem = problem
+                    if (photoPath != null && location == null) removePhoto()
+                }
+                // A clean fix clears an earlier block. Bad luck (no fix yet) neither sets nor clears it.
+                result is LocationResult.Found -> deviceProblem = null
+            }
+            isCheckingDevice = false
+            if (deviceProblem == null && photoPath != null && location == null && !isLocating) locate()
+        }
     }
 
     val errors: VisitFormErrors
-        get() = VisitFormValidator.validate(shopName, outcome, note, photoPath, location, locationProblem)
+        get() = VisitFormValidator.validate(shopName, outcome, note, photoPath, location, locationProblem, deviceProblem)
 
     val hasChanges: Boolean
         get() = shopName.isNotBlank() || outcome != null || note.isNotBlank() || photoPath != null
@@ -106,6 +144,7 @@ class LogVisitViewModel(
         if (success && File(path).length() > 0) {
             replacePhoto(path)
             locate()
+            shrinkJob = viewModelScope.launch { photos.shrink(path) }
         } else {
             photos.delete(path)
         }
@@ -120,8 +159,19 @@ class LogVisitViewModel(
         isLocating = true
         locateJob = viewModelScope.launch {
             when (val result = locations.current()) {
-                is LocationResult.Found -> location = result.location
-                is LocationResult.Failed -> locationProblem = result.problem
+                is LocationResult.Found -> {
+                    location = result.location
+                    deviceProblem = null // a clean fix: no fake-GPS app is feeding the phone now
+                }
+                is LocationResult.Failed -> {
+                    locationProblem = result.problem
+                    if (result.problem.isTampering) {
+                        deviceProblem = result.problem
+                        // Taken while the phone's location was faked: it can't be trusted, so it
+                        // has to be taken again once the phone is clean.
+                        removePhoto()
+                    }
+                }
             }
             isLocating = false
         }
@@ -132,13 +182,15 @@ class LogVisitViewModel(
      * answered the permission dialog: try again if that was what was missing.
      */
     fun onLocationSettingsMayHaveChanged() {
-        val problem = locationProblem
-        if (problem == LocationProblem.NO_PERMISSION || problem == LocationProblem.LOCATION_OFF) locate()
+        if (deviceProblem != null || location == null) checkDevice()
+        val problem = locationProblem ?: return
+        if (problem != LocationProblem.NO_FIX && problem != LocationProblem.NOT_PRECISE && !problem.isTampering) locate()
     }
 
     fun hasLocationPermission(): Boolean = locations.hasPermission()
 
     private fun removePhoto() {
+        shrinkJob?.cancel()
         locateJob?.cancel()
         isLocating = false
         location = null
@@ -156,6 +208,7 @@ class LogVisitViewModel(
         if (!errors.isValid || chosenOutcome == null || photo == null || where == null) return
         isSaving = true
         viewModelScope.launch {
+            shrinkJob?.join()
             repository.logVisit(shopName, chosenOutcome, note, photo, where)
             savedEvents.send(Unit)
         }

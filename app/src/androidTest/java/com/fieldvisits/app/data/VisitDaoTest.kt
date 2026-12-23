@@ -63,6 +63,22 @@ class VisitDaoTest {
     }
 
     @Test
+    fun aRejectedVisitWaitsUntilItIsSentAgain() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val dao = db.visitDao()
+        dao.insert(visit("a", createdAt = 1_000))
+
+        dao.markSyncing("a")
+        dao.markRejected("a", "Server error (400)")
+        assertEquals(SyncStatus.REJECTED, dao.get("a")!!.syncStatus)
+        assertTrue(dao.unsynced().isEmpty())
+
+        dao.resend("a")
+        assertEquals(listOf("a"), dao.unsynced().map { it.id })
+        db.close()
+    }
+
+    @Test
     fun observeBetweenReturnsOnlyThatDayNewestFirst() = runTest {
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         val dao = db.visitDao()

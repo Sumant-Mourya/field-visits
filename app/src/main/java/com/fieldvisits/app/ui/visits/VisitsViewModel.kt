@@ -3,6 +3,7 @@ package com.fieldvisits.app.ui.visits
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.fieldvisits.app.FieldVisitsApp
@@ -12,6 +13,7 @@ import com.fieldvisits.app.data.VisitRepository
 import com.fieldvisits.app.sync.ConnectivityObserver
 import com.fieldvisits.app.sync.FakeServerSettings
 import com.fieldvisits.app.sync.FakeServerSettingsStore
+import com.fieldvisits.app.sync.FakeVisitApi
 import com.fieldvisits.app.sync.SyncScheduler
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,16 +29,20 @@ data class VisitsUiState(
     val isSyncing: Boolean = false,
 ) {
     val syncedCount: Int get() = visits.count { it.syncStatus == SyncStatus.SYNCED }
-    val waitingCount: Int get() = visits.size - syncedCount
+    val rejectedCount: Int get() = visits.count { it.syncStatus == SyncStatus.REJECTED }
+    val waitingCount: Int get() = visits.size - syncedCount - rejectedCount
 }
 
 class VisitsViewModel(
-    repository: VisitRepository,
+    private val repository: VisitRepository,
     connectivity: ConnectivityObserver,
     private val serverSettingsStore: FakeServerSettingsStore,
     private val scheduler: SyncScheduler,
-    val serverReceived: StateFlow<Int>,
+    private val fakeApi: FakeVisitApi,
 ) : ViewModel() {
+
+    val serverReceived: StateFlow<Int> = fakeApi.receivedCount
+    val serverRejectsNext: StateFlow<Boolean> = fakeApi.rejectNext
 
     val uiState: StateFlow<VisitsUiState> = combine(
         repository.observeToday(),
@@ -57,6 +63,12 @@ class VisitsViewModel(
 
     fun syncNow() = scheduler.syncNow()
 
+    fun resend(visitId: String) {
+        viewModelScope.launch { repository.resend(visitId) }
+    }
+
+    fun setRejectNext(reject: Boolean) = fakeApi.rejectNextUpload(reject)
+
     fun setSimulatedOffline(offline: Boolean) {
         serverSettingsStore.update { it.copy(offline = offline) }
         // Coming back "online" should not wait out a back-off timer.
@@ -74,7 +86,7 @@ class VisitsViewModel(
                     connectivity = container.connectivity,
                     serverSettingsStore = container.serverSettings,
                     scheduler = container.syncScheduler,
-                    serverReceived = container.fakeApi.receivedCount,
+                    fakeApi = container.fakeApi,
                 )
             }
         }

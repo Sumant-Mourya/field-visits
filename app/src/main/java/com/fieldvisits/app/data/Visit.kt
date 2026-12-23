@@ -13,9 +13,10 @@ enum class Outcome { ORDER_PLACED, FOLLOW_UP, NO_ORDER, SHOP_CLOSED }
  * Where a visit is on its way to the server.
  *
  * PENDING -> SYNCING -> SYNCED
- *                    -> FAILED -> SYNCING -> ... (retried until it gets through)
+ *                    -> FAILED -> SYNCING -> ... (a passing problem: retried until it gets through)
+ *                    -> REJECTED                 (the server refused it: not retried by itself)
  */
-enum class SyncStatus { PENDING, SYNCING, SYNCED, FAILED }
+enum class SyncStatus { PENDING, SYNCING, SYNCED, FAILED, REJECTED }
 
 @Entity(tableName = "visits", indices = [Index("createdAt"), Index("syncStatus")])
 data class Visit(

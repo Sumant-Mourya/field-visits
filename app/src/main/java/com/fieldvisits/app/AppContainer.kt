@@ -29,4 +29,16 @@ class AppContainer(context: Context) {
     val locationReader = LocationReader(appContext)
     val repository = VisitRepository(database.visitDao(), syncScheduler)
     val syncEngine = SyncEngine(store = repository, api = fakeApi)
+
+    /**
+     * Photos from forms that were never saved (Android killed the app, or the agent walked away)
+     * would otherwise pile up. Anything a day old that no visit points to goes.
+     */
+    suspend fun deleteUnusedPhotos() {
+        photoStore.deleteUnused(used = repository.photoPaths(), olderThan = System.currentTimeMillis() - ONE_DAY_MS)
+    }
+
+    private companion object {
+        const val ONE_DAY_MS = 24 * 60 * 60 * 1000L
+    }
 }

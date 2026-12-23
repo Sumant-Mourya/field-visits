@@ -21,7 +21,8 @@ class VisitFormValidatorTest {
         photoPath: String? = photo,
         location: VisitLocation? = here,
         problem: LocationProblem? = null,
-    ) = VisitFormValidator.validate(shopName, outcome, note, photoPath, location, problem)
+        device: LocationProblem? = null,
+    ) = VisitFormValidator.validate(shopName, outcome, note, photoPath, location, problem, device)
 
     @Test
     fun `a shop name, an outcome, a photo and its location are enough`() {
@@ -65,6 +66,14 @@ class VisitFormValidatorTest {
 
         assertFalse(errors.isValid)
         assertEquals("Still getting your location", errors.location)
+    }
+
+    @Test
+    fun `a fake GPS app seen while the form is open blocks saving, even with a good photo and location`() {
+        val errors = validate(device = LocationProblem.MOCKED)
+
+        assertFalse(errors.isValid)
+        assertEquals(LocationProblem.MOCKED.message, errors.device)
     }
 
     @Test

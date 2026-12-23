@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.RemoveShoppingCart
+import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Sync
@@ -75,6 +76,7 @@ val SyncStatus.label: String
         SyncStatus.SYNCING -> "Syncing"
         SyncStatus.SYNCED -> "Synced"
         SyncStatus.FAILED -> "Not sent, will retry"
+        SyncStatus.REJECTED -> "Rejected by server"
     }
 
 private val SyncStatus.icon: ImageVector
@@ -83,6 +85,7 @@ private val SyncStatus.icon: ImageVector
         SyncStatus.SYNCING -> Icons.Rounded.Sync
         SyncStatus.SYNCED -> Icons.Rounded.CloudDone
         SyncStatus.FAILED -> Icons.Rounded.ErrorOutline
+        SyncStatus.REJECTED -> Icons.Rounded.ReportProblem
     }
 
 @Immutable
@@ -100,6 +103,8 @@ fun SyncStatus.colors(): StatusColors {
             if (dark) StatusColors(Color(0xFF172B4D), Color(0xFF93C5FD)) else StatusColors(Color(0xFFDBEAFE), Color(0xFF1E40AF))
         SyncStatus.FAILED ->
             if (dark) StatusColors(Color(0xFF4A1414), Color(0xFFFCA5A5)) else StatusColors(Color(0xFFFEE2E2), Color(0xFF991B1B))
+        SyncStatus.REJECTED ->
+            if (dark) StatusColors(Color(0xFF4A1230), Color(0xFFF9A8D4)) else StatusColors(Color(0xFFFCE7F3), Color(0xFF9D174D))
     }
 }
 

@@ -116,17 +116,21 @@ fun VisitsRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val serverSettings by viewModel.serverSettings.collectAsStateWithLifecycle()
     val serverReceived by viewModel.serverReceived.collectAsStateWithLifecycle()
+    val serverRejectsNext by viewModel.serverRejectsNext.collectAsStateWithLifecycle()
 
     VisitsScreen(
         state = state,
         serverSettings = serverSettings,
         serverReceived = serverReceived,
+        serverRejectsNext = serverRejectsNext,
         showSavedMessage = showSavedMessage,
         onSavedMessageShown = onSavedMessageShown,
         onLogVisit = onLogVisit,
         onSyncNow = viewModel::syncNow,
+        onResend = viewModel::resend,
         onSimulatedOfflineChange = viewModel::setSimulatedOffline,
         onFailureRateChange = viewModel::setFailureRate,
+        onRejectNextChange = viewModel::setRejectNext,
     )
 }
 
@@ -136,12 +140,15 @@ fun VisitsScreen(
     state: VisitsUiState,
     serverSettings: FakeServerSettings,
     serverReceived: Int,
+    serverRejectsNext: Boolean,
     showSavedMessage: Boolean,
     onSavedMessageShown: () -> Unit,
     onLogVisit: () -> Unit,
     onSyncNow: () -> Unit,
+    onResend: (String) -> Unit,
     onSimulatedOfflineChange: (Boolean) -> Unit,
     onFailureRateChange: (Float) -> Unit,
+    onRejectNextChange: (Boolean) -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -245,16 +252,23 @@ fun VisitsScreen(
 
     // Looked up from the live list, so the sheet updates while the visit syncs.
     state.visits.firstOrNull { it.id == selectedVisitId }?.let { visit ->
-        VisitDetailSheet(visit = visit, onDismiss = { selectedVisitId = null }, onRetry = onSyncNow)
+        VisitDetailSheet(
+            visit = visit,
+            onDismiss = { selectedVisitId = null },
+            onRetry = onSyncNow,
+            onResend = { onResend(visit.id) },
+        )
     }
 
     if (showTestPanel) {
         SyncTestSheet(
             settings = serverSettings,
             serverReceived = serverReceived,
+            rejectNext = serverRejectsNext,
             onDismiss = { showTestPanel = false },
             onSimulatedOfflineChange = onSimulatedOfflineChange,
             onFailureRateChange = onFailureRateChange,
+            onRejectNextChange = onRejectNextChange,
             onSyncNow = onSyncNow,
         )
     }
@@ -349,7 +363,7 @@ private fun SummaryCard(state: VisitsUiState) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val allSynced = total > 0 && waiting == 0
+                val allSynced = total > 0 && synced == total
                 Icon(
                     if (allSynced) Icons.Rounded.CheckCircle else Icons.Rounded.CloudQueue,
                     contentDescription = null,
@@ -359,6 +373,8 @@ private fun SummaryCard(state: VisitsUiState) {
                     when {
                         total == 0 -> "Nothing to sync yet"
                         allSynced -> "All $total synced to the server"
+                        state.rejectedCount > 0 ->
+                            "$synced synced, $waiting waiting, ${state.rejectedCount} rejected"
                         else -> "$synced synced, $waiting waiting on this phone"
                     },
                     style = MaterialTheme.typography.bodyMedium,
@@ -446,7 +462,7 @@ private fun VisitCard(visit: Visit, onClick: () -> Unit, modifier: Modifier = Mo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VisitDetailSheet(visit: Visit, onDismiss: () -> Unit, onRetry: () -> Unit) {
+private fun VisitDetailSheet(visit: Visit, onDismiss: () -> Unit, onRetry: () -> Unit, onResend: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -498,12 +514,22 @@ private fun VisitDetailSheet(visit: Visit, onDismiss: () -> Unit, onRetry: () ->
             HorizontalDivider()
             Spacer(Modifier.height(12.dp))
             LocationDetail(visit)
+            if (visit.syncStatus == SyncStatus.REJECTED) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "The server refused this visit, so it isn't retried by itself. " +
+                        "Send it again once the problem is fixed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (visit.syncStatus != SyncStatus.SYNCED) {
                 Spacer(Modifier.height(16.dp))
-                FilledTonalButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+                val rejected = visit.syncStatus == SyncStatus.REJECTED
+                FilledTonalButton(onClick = if (rejected) onResend else onRetry, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Retry now")
+                    Text(if (rejected) "Send again" else "Retry now")
                 }
             }
         }
@@ -572,9 +598,11 @@ private fun DetailRow(label: String, value: String) {
 private fun SyncTestSheet(
     settings: FakeServerSettings,
     serverReceived: Int,
+    rejectNext: Boolean,
     onDismiss: () -> Unit,
     onSimulatedOfflineChange: (Boolean) -> Unit,
     onFailureRateChange: (Float) -> Unit,
+    onRejectNextChange: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -616,6 +644,13 @@ private fun SyncTestSheet(
                     "to show that a retry does not create a duplicate.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            ListItem(
+                headlineContent = { Text("Reject the next upload") },
+                supportingContent = { Text("The server answers 400. That visit is not retried until you send it again.") },
+                trailingContent = { Switch(checked = rejectNext, onCheckedChange = onRejectNextChange) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             )
             Spacer(Modifier.height(16.dp))
             Surface(

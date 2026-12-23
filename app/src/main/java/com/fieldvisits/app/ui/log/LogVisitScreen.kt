@@ -33,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -136,17 +137,26 @@ fun LogVisitRoute(
     // Back from the settings app, location may now be allowed or switched on.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.onLocationSettingsMayHaveChanged() }
 
+    val openSettings = { action: String ->
+        try {
+            context.startActivity(Intent(action))
+        } catch (e: ActivityNotFoundException) {
+            context.startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
     val fixLocation = { problem: LocationProblem ->
         when (problem) {
-            LocationProblem.NO_PERMISSION -> if (locationBlocked) {
+            LocationProblem.NO_PERMISSION, LocationProblem.PRECISE_NEEDED -> if (locationBlocked) {
                 context.startActivity(
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
                 )
             } else {
                 askForLocation.launch(locationPermissions)
             }
-            LocationProblem.LOCATION_OFF -> context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-            LocationProblem.NO_FIX, LocationProblem.MOCKED -> viewModel.locate()
+            LocationProblem.LOCATION_OFF -> openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            LocationProblem.MOCKED -> openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+            LocationProblem.CLOCK_WRONG -> openSettings(Settings.ACTION_DATE_SETTINGS)
+            LocationProblem.NO_FIX, LocationProblem.NOT_PRECISE -> viewModel.locate()
         }
     }
 
@@ -163,13 +173,16 @@ fun LogVisitRoute(
         location = viewModel.location,
         locationProblem = viewModel.locationProblem,
         isLocating = viewModel.isLocating,
+        deviceProblem = viewModel.deviceProblem,
+        isCheckingDevice = viewModel.isCheckingDevice,
         errors = errors,
         isSaving = viewModel.isSaving,
         snackbarHostState = snackbarHostState,
         onShopNameChange = viewModel::onShopNameChange,
         onOutcomeSelected = viewModel::onOutcomeSelected,
         onNoteChange = viewModel::onNoteChange,
-        onTakePhoto = {
+        onTakePhoto = onTakePhoto@{
+            if (viewModel.deviceProblem != null) return@onTakePhoto
             try {
                 takePicture.launch(viewModel.newCaptureUri())
             } catch (e: ActivityNotFoundException) {
@@ -178,6 +191,7 @@ fun LogVisitRoute(
             }
         },
         onFixLocation = fixLocation,
+        onCheckDeviceAgain = viewModel::checkDevice,
         onSave = viewModel::save,
         onClose = leave,
     )
@@ -211,6 +225,8 @@ private fun LogVisitScreen(
     location: VisitLocation?,
     locationProblem: LocationProblem?,
     isLocating: Boolean,
+    deviceProblem: LocationProblem?,
+    isCheckingDevice: Boolean,
     errors: VisitFormErrors,
     isSaving: Boolean,
     snackbarHostState: SnackbarHostState,
@@ -219,6 +235,7 @@ private fun LogVisitScreen(
     onNoteChange: (String) -> Unit,
     onTakePhoto: () -> Unit,
     onFixLocation: (LocationProblem) -> Unit,
+    onCheckDeviceAgain: () -> Unit,
     onSave: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -242,6 +259,14 @@ private fun LogVisitScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
         ) {
+            if (deviceProblem != null) {
+                BlockedBanner(
+                    problem = deviceProblem,
+                    isChecking = isCheckingDevice,
+                    onOpenSettings = { onFixLocation(deviceProblem) },
+                    onCheckAgain = onCheckDeviceAgain,
+                )
+            }
             FormSection(title = "Shop") {
                 OutlinedTextField(
                     value = shopName,
@@ -308,7 +333,12 @@ private fun LogVisitScreen(
             }
 
             FormSection(title = "Shop front photo", error = errors.photo) {
-                PhotoField(photoPath = photoPath, isError = errors.photo != null, onTakePhoto = onTakePhoto)
+                PhotoField(
+                    photoPath = photoPath,
+                    enabled = deviceProblem == null,
+                    isError = errors.photo != null,
+                    onTakePhoto = onTakePhoto,
+                )
                 if (photoPath != null) {
                     LocationRow(
                         location = location,
@@ -347,10 +377,11 @@ private fun FormSection(
 
 /** Camera only: a picture from the gallery could be old, or of a shop the agent never visited. */
 @Composable
-private fun PhotoField(photoPath: String?, isError: Boolean, onTakePhoto: () -> Unit) {
+private fun PhotoField(photoPath: String?, enabled: Boolean, isError: Boolean, onTakePhoto: () -> Unit) {
     if (photoPath == null) {
         OutlinedButton(
             onClick = onTakePhoto,
+            enabled = enabled,
             shape = RoundedCornerShape(16.dp),
             border = BorderStroke(
                 1.dp,
@@ -365,7 +396,7 @@ private fun PhotoField(photoPath: String?, isError: Boolean, onTakePhoto: () -> 
                 Spacer(Modifier.height(6.dp))
                 Text("Take photo", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Camera only. Your location is saved with it.",
+                    if (enabled) "Camera only. Your location is saved with it." else "Blocked until the problem above is fixed",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -384,11 +415,56 @@ private fun PhotoField(photoPath: String?, isError: Boolean, onTakePhoto: () -> 
             )
             FilledTonalIconButton(
                 onClick = onTakePhoto,
+                enabled = enabled,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(10.dp),
             ) {
                 Icon(Icons.Rounded.PhotoCamera, contentDescription = "Retake photo")
+            }
+        }
+    }
+}
+
+/**
+ * Shown while faking is detected on the phone. The camera and Save stay blocked until a clean
+ * check, so nothing taken under a fake location can be submitted.
+ */
+@Composable
+private fun BlockedBanner(
+    problem: LocationProblem,
+    isChecking: Boolean,
+    onOpenSettings: () -> Unit,
+    onCheckAgain: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Rounded.GppBad, contentDescription = null)
+                Column(Modifier.weight(1f)) {
+                    Text("Visits are blocked on this phone", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(2.dp))
+                    Text(problem.message, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                TextButton(onClick = onOpenSettings) { Text("Open settings") }
+                TextButton(onClick = onCheckAgain, enabled = !isChecking) {
+                    if (isChecking) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text("Check again")
+                }
             }
         }
     }
@@ -449,9 +525,10 @@ private fun LocationRow(
                 TextButton(onClick = { onFix(problem) }) {
                     Text(
                         when (problem) {
-                            LocationProblem.NO_PERMISSION -> "Allow"
+                            LocationProblem.NO_PERMISSION, LocationProblem.PRECISE_NEEDED -> "Allow"
                             LocationProblem.LOCATION_OFF -> "Turn on"
-                            LocationProblem.NO_FIX, LocationProblem.MOCKED -> "Try again"
+                            LocationProblem.NO_FIX, LocationProblem.NOT_PRECISE -> "Try again"
+                            LocationProblem.MOCKED, LocationProblem.CLOCK_WRONG -> "Settings"
                         },
                     )
                 }

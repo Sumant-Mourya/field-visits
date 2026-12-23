@@ -14,11 +14,15 @@ interface SyncStore {
     suspend fun markSyncing(id: String)
     suspend fun markSynced(id: String, at: Long)
     suspend fun markFailed(id: String, error: String)
+    suspend fun markRejected(id: String, error: String)
     suspend fun markPending(id: String)
 }
 
-data class SyncResult(val synced: Int, val failed: Int, val skipped: Int) {
-    /** Something is still only on the phone, so the caller should try again later. */
+data class SyncResult(val synced: Int, val failed: Int, val skipped: Int, val rejected: Int = 0) {
+    /**
+     * Something is still only on the phone and may get through later, so the caller should try
+     * again. Rejected visits don't count: retrying them would only drain the battery.
+     */
     val needsRetry: Boolean get() = failed > 0 || skipped > 0
 }
 
@@ -29,6 +33,8 @@ data class SyncResult(val synced: Int, val failed: Int, val skipped: Int) {
  * Rules:
  * - Each visit is sent on its own, so one bad visit never blocks the rest.
  * - A server error marks that visit FAILED and moves on to the next.
+ * - A refusal (a 4xx, see [ServerException.isPermanent]) marks it REJECTED: it is not retried by
+ *   itself, because the same request gets the same answer. The agent can send it again.
  * - A lost connection marks that visit FAILED and stops: the rest would fail the same way.
  * - Retrying is safe: the server de-duplicates on the visit id.
  *
@@ -46,6 +52,7 @@ class SyncEngine(
             val attempted = mutableSetOf<String>()
             var synced = 0
             var failed = 0
+            var rejected = 0
             // Loop rather than take one snapshot, so a visit logged during this run goes out too.
             while (true) {
                 val batch = store.unsynced().filterNot { it.id in attempted }
@@ -54,15 +61,16 @@ class SyncEngine(
                     attempted += visit.id
                     when (push(visit)) {
                         Push.SENT -> synced++
-                        Push.REJECTED -> failed++
+                        Push.FAILED -> failed++
+                        Push.REJECTED -> rejected++
                         Push.NO_CONNECTION -> {
                             failed++
-                            return SyncResult(synced, failed, skipped = batch.size - index - 1)
+                            return SyncResult(synced, failed, skipped = batch.size - index - 1, rejected)
                         }
                     }
                 }
             }
-            return SyncResult(synced, failed, skipped = 0)
+            return SyncResult(synced, failed, skipped = 0, rejected)
         }
     }
 
@@ -76,14 +84,22 @@ class SyncEngine(
             // The worker was stopped mid-upload. Put the visit back so it doesn't sit in "Syncing".
             withContext(NonCancellable) { store.markPending(visit.id) }
             throw e
+        } catch (e: ServerException) {
+            if (e.isPermanent) {
+                store.markRejected(visit.id, e.message ?: "Rejected")
+                Push.REJECTED
+            } else {
+                store.markFailed(visit.id, e.message ?: "Server error")
+                Push.FAILED
+            }
         } catch (e: IOException) {
             store.markFailed(visit.id, e.message ?: "No connection")
             Push.NO_CONNECTION
         } catch (e: Exception) {
             store.markFailed(visit.id, e.message ?: e.javaClass.simpleName)
-            Push.REJECTED
+            Push.FAILED
         }
     }
 
-    private enum class Push { SENT, REJECTED, NO_CONNECTION }
+    private enum class Push { SENT, FAILED, REJECTED, NO_CONNECTION }
 }

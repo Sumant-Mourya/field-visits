@@ -13,6 +13,7 @@ Kotlin · Jetpack Compose (Material 3) · Room · WorkManager · Coil
   <img src="docs/screenshots/log-visit.png" width="190" alt="Log a visit: camera photo, with the location saved automatically">
   <img src="docs/screenshots/detail.png" width="190" alt="Visit detail: sync attempts, last error and the location">
   <img src="docs/screenshots/test-panel.png" width="190" alt="Test panel for the fake server">
+  <img src="docs/screenshots/fake-gps-blocked.png" width="190" alt="A fake GPS app is on: the form is blocked">
 </p>
 
 **Demo video (3 min):** [docs/demo.mp4](docs/demo.mp4). Recorded on an API 35 emulator:
@@ -40,8 +41,8 @@ Open **Field Visits** on the emulator. Or open the folder in Android Studio and 
 Tests:
 
 ```bash
-./gradlew test                    # sync, retry and form rules; JVM only, no emulator needed
-./gradlew connectedAndroidTest    # Room on a real SQLite file, and the upgrade; needs an emulator
+./gradlew test                    # sync, retry, form, location and photo rules; JVM only
+./gradlew connectedAndroidTest    # Room on real SQLite, the upgrade, photo shrinking; needs an emulator
 ```
 
 ## Try the offline part
@@ -56,6 +57,25 @@ Tests:
 4. Turn the network back on. The visits sync by themselves, even with the app closed.
 5. In the test panel, raise the **server failure rate** to watch failed uploads retry with
    back-off. Tap a visit to see its attempts and last error, or pull down to retry now.
+6. In the test panel, switch on **Reject the next upload** and log a visit. The server answers
+   400, and the visit shows **Rejected by server**. It is not retried, because retrying a refused
+   visit can't help. Tap it and press **Send again**: it syncs.
+
+## Try the fake-GPS block
+
+On an emulator, act as a fake-GPS app from the command line. Keep the last line running, since a
+fake-GPS app keeps sending positions too:
+
+```bash
+adb shell appops set com.android.shell android:mock_location allow
+adb shell cmd location providers add-test-provider gps
+adb shell cmd location providers set-test-provider-enabled gps true
+while true; do adb shell cmd location providers set-test-provider-location gps --location 28.7041,77.1025; sleep 1; done
+```
+
+Open **Log visit**. A red banner says visits are blocked, and the camera button is locked. Stop
+the loop and run `adb shell cmd location providers remove-test-provider gps`, then tap **Check
+again**: the form unlocks.
 
 ## Why the photo and location are required
 
@@ -69,7 +89,16 @@ A visit only counts if the agent was really at the shop, so the app makes a visi
   mobile signal, so this works offline too. It never uses a "last known" location, which could
   be from somewhere else earlier in the day. Retaking the photo takes a new fix.
 - **A visit can't be saved without both.** If location is off or not allowed, the form says so
-  and offers a button to fix it. A fix from a mock-location app is refused.
+  and offers a button to fix it.
+- **A fake GPS app blocks the form.** When the form opens, the app takes a fix to check the
+  phone. If the fix comes from a fake-GPS app (any app chosen as the mock location app in
+  Developer options), or the phone's clock is more than 10 minutes off GPS time, a banner says
+  visits are blocked. The camera button and Save stay locked until the problem is fixed and
+  checked again. If faking shows up right after a photo, that photo is thrown away and has to be
+  taken again.
+- **The fix has to be good enough to prove something.** Precise location must be allowed
+  ("approximate" is about 2 km out), and the fix must be within 100 m accuracy and at most
+  2 minutes old. These rules are in `LocationRules`, which is unit-tested.
 - The location is uploaded with the visit, so the server can check it against where the shop
   is. The visit's detail sheet shows it, with a link to open it on a map.
 
@@ -90,6 +119,9 @@ A visit only counts if the agent was really at the shop, so the app makes a visi
   the agent sees is what is stored.
 - **Every visit carries its own sync status:** `PENDING → SYNCING → SYNCED`, or `FAILED` and
   retried until it gets through. Upload attempts and the last error are kept too.
+- **A visit the server refuses is not retried.** A 4xx reply (except 408 and 429) means retrying
+  can't help, so the visit becomes `REJECTED`. It shows *Rejected by server* with the error and a
+  **Send again** button, and it no longer keeps the sync job waking up the phone.
 - **The id is made on the phone (a UUID)** and the server stores by that id. If the server saves
   a visit but the reply is lost, the retry does not create a duplicate. There's a test for this.
 - **WorkManager does the retrying.** One unique sync job, which waits until there's a network,
@@ -100,13 +132,17 @@ A visit only counts if the agent was really at the shop, so the app makes a visi
   the next. A lost connection fails that visit and stops, because the rest would fail the same
   way. A visit left in `SYNCING` by a killed app is sent again.
 - **The fake server** (`FakeVisitApi`) runs inside the app with a delay. From the test panel you
-  can switch on "no signal" or set a failure rate. A failure is either a 503, or a lost reply
-  after the server has already saved the visit.
+  can switch on "no signal", set a failure rate, or make it reject the next upload. A failure is
+  either a 503, or a lost reply after the server has already saved the visit.
 - **Photos:** the phone's camera app writes into app storage through a `FileProvider`, so no
-  camera or storage permission is needed, and the photo is there offline.
+  camera or storage permission is needed, and the photo is there offline. Right after it's
+  taken, the photo is shrunk to 1600 px on the long side and turned upright, so a 3–5 MB camera
+  photo becomes a few hundred KB to send. Saving waits for this to finish. Photos from forms that
+  were never saved are deleted a day later, when the app starts.
 - **Location:** `LocationReader` asks the platform `LocationManager` for one fresh fix (GPS, or
-  the network provider if GPS is off), with a 30 s timeout. It doesn't need Google Play
-  services. Location permission is asked for when the form opens.
+  the network provider if GPS is off), with a 30 s timeout, and checks it against
+  `LocationRules`. It doesn't need Google Play services. Location permission is asked for when
+  the form opens.
 - **A half-filled form survives** Android killing the app while the camera is open (common on
   low-end phones), photo and location included, because the form lives in `SavedStateHandle`.
 - **The database is on version 2** (version 2 added the location). The upgrade is a Room
@@ -119,40 +155,43 @@ A visit only counts if the agent was really at the shop, so the app makes a visi
 app/src/main/java/com/fieldvisits/app/
   data/     Visit (Room entity), VisitDao, AppDatabase, VisitRepository, PhotoStore
   sync/     SyncEngine, SyncWorker, SyncScheduler, VisitApi, FakeVisitApi, ConnectivityObserver
-  location/ LocationReader (one fresh fix; refuses mock locations)
+  location/ LocationReader (one fresh fix), LocationRules (fake GPS, precision, age, clock)
   ui/       visits/ (today's list), log/ (the form), common/, theme/
   AppContainer.kt   hand-written dependency wiring
-app/src/test/          SyncEngineTest, FakeVisitApiTest, VisitFormValidatorTest
+app/src/test/          SyncEngineTest, FakeVisitApiTest, VisitFormValidatorTest,
+                       LocationRulesTest, PhotoStoreTest
 app/src/androidTest/   VisitDaoTest (real SQLite: survives close/reopen, the sync-state SQL),
-                       MigrationTest (version 1 → 2 keeps existing visits)
+                       MigrationTest (version 1 → 2 keeps existing visits),
+                       PhotoShrinkTest (real JPEG decoding and rotation)
 ```
 
 ## Tests
 
 | Test | What it checks |
 |---|---|
-| `SyncEngineTest` (10) | upload and mark synced; server error → failed + retry; a failed visit gets through later; a lost reply doesn't duplicate; losing the connection stops the run; one bad visit doesn't block the rest; oldest first; synced visits aren't re-sent; a visit stuck in SYNCING is re-sent; a visit logged mid-run goes out in that run |
+| `SyncEngineTest` (13) | upload and mark synced; server error → failed + retry; a failed visit gets through later; a lost reply doesn't duplicate; losing the connection stops the run; one bad visit doesn't block the rest; oldest first; synced visits aren't re-sent; a visit stuck in SYNCING is re-sent; a visit logged mid-run goes out in that run; a refused visit (4xx) is rejected and not retried while the rest sync; 408 and 429 are still retried; a rejected visit sent again gets through |
 | `FakeVisitApiTest` (3) | the stub de-duplicates by id, fails while offline, fails at a 100% failure rate |
-| `VisitFormValidatorTest` (7) | the form rules: shop name, outcome, note length, the photo is required, a photo can't be saved before its location, a mock location is refused |
-| `VisitDaoTest` (3, on device) | a visit survives closing and reopening the database, location included; the sync-status SQL; "today" filtering and order |
+| `VisitFormValidatorTest` (8) | the form rules: shop name, outcome, note length, the photo is required, a photo can't be saved before its location, a mock location is refused, a fake GPS app seen while the form is open blocks saving |
+| `LocationRulesTest` (7) | a fresh, precise GPS fix passes; a fake-GPS fix is refused however good it looks; a phone clock far from GPS time is caught; network fixes skip the clock check; a vague fix and an old fix are refused; only fake GPS and a changed clock count as tampering |
+| `PhotoStoreTest` (4) | a 12 MP photo is cut to 1600 px keeping its shape; small photos aren't enlarged; the decode sample size; only old photos no visit uses are deleted |
+| `VisitDaoTest` (4, on device) | a visit survives closing and reopening the database, location included; the sync-status SQL; "today" filtering and order; a rejected visit isn't picked up again until it's sent again |
+| `PhotoShrinkTest` (1, on device) | a sideways 12 MP camera JPEG becomes an upright 1200 × 1600, smaller file, with no temp file left |
 | `MigrationTest` (1, on device) | a visit saved by version 1 of the database is kept, with no location, after the upgrade to version 2 |
 
 ## What I'd do next
 
 - **The one thing I'd change: upload the photo separately from the visit.** Today a visit and
-  its photo go up together. On weak 2G signal a 3 MB photo can keep timing out and hold back
-  the small visit record with it. I'd send the visit first and the photo as its own retryable
-  job, compressed to about 1600 px first.
+  its photo go up together. The photo is already shrunk to a few hundred KB, but on weak 2G
+  signal even that can keep timing out and hold back the small visit record with it. I'd send
+  the visit first and the photo as its own retryable job.
 - Check visits on the server too: flag a visit whose location is far from the shop's registered
   location (say more than 100 m), or whose GPS time is far from the time it was logged.
-- Harden the anti-fake checks on the phone: block logging while a mock-location app is selected
-  in Developer options, and on rooted phones (e.g. with Play Integrity).
+- Harden the anti-fake checks further: catch rooted phones and modified app builds with Play
+  Integrity, since a rooted phone can fake GPS below the level Android's mock flag sees.
 - Take the photo with an in-app camera (CameraX) rather than the phone's camera app, and stamp
   the time and location onto it, so the picture can't come from another app.
 - Swap `FakeVisitApi` for a real Retrofit client. Only `AppContainer` changes; it implements the
   same `VisitApi` interface.
-- Treat 4xx replies as permanent failures: stop retrying and show the visit as needing attention,
-  instead of retrying until the back-off cap.
 - Editing and deleting visits, older days, and sign-in for more than one agent.
 - Move UI text into string resources so the app can be translated (e.g. Hindi).
 
@@ -161,7 +200,11 @@ app/src/androidTest/   VisitDaoTest (real SQLite: survives close/reopen, the syn
 - The fake server keeps what it received in memory, so its count starts from zero each time the
   app starts. The visits on the phone are what persist.
 - "Today" is based on the phone's time zone and rolls over at midnight while the app is open.
-- Mock-location detection catches location-faking apps, but not a rooted phone that fakes GPS
-  at a lower level. The server-side checks above are what would catch that.
+- Fake-GPS detection relies on Android's mock flag on each fix. It catches fake-GPS apps, but not
+  a rooted phone that fakes GPS at a lower level. The server-side checks above are what would
+  catch that. The clock check only works on GPS fixes, since a network fix carries the phone's
+  own time.
+- An agent indoors with no fix better than 100 m can't save a visit until they step outside (or
+  near a window). That is on purpose, since the photo is of the shop front.
 - Visits logged before version 2 have no photo requirement or location, and show
   *Location: Not recorded*.

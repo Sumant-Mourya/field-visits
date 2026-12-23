@@ -18,10 +18,11 @@ interface VisitDao {
     fun observeBetween(fromMillis: Long, toMillis: Long): Flow<List<Visit>>
 
     /**
-     * Everything not yet on the server, oldest first. A row still marked SYNCING here was cut off
-     * when the process died mid-upload, so it is sent again (the server de-duplicates by id).
+     * Everything still to send, oldest first. A row still marked SYNCING here was cut off when the
+     * process died mid-upload, so it is sent again (the server de-duplicates by id). REJECTED rows
+     * wait for the agent to send them again.
      */
-    @Query("SELECT * FROM visits WHERE syncStatus != 'SYNCED' ORDER BY createdAt ASC")
+    @Query("SELECT * FROM visits WHERE syncStatus NOT IN ('SYNCED', 'REJECTED') ORDER BY createdAt ASC")
     suspend fun unsynced(): List<Visit>
 
     @Query("UPDATE visits SET syncStatus = 'SYNCING' WHERE id = :id")
@@ -39,6 +40,20 @@ interface VisitDao {
     )
     suspend fun markFailed(id: String, error: String)
 
+    @Query(
+        "UPDATE visits SET syncStatus = 'REJECTED', syncAttempts = syncAttempts + 1, " +
+            "lastSyncError = :error WHERE id = :id",
+    )
+    suspend fun markRejected(id: String, error: String)
+
     @Query("UPDATE visits SET syncStatus = 'PENDING' WHERE id = :id AND syncStatus = 'SYNCING'")
     suspend fun markPending(id: String)
+
+    /** The agent asked to send a rejected visit again. */
+    @Query("UPDATE visits SET syncStatus = 'PENDING' WHERE id = :id AND syncStatus = 'REJECTED'")
+    suspend fun resend(id: String)
+
+    /** Every photo a visit still points to, so other files in the photo folder can be removed. */
+    @Query("SELECT photoPath FROM visits WHERE photoPath IS NOT NULL")
+    suspend fun photoPaths(): List<String>
 }

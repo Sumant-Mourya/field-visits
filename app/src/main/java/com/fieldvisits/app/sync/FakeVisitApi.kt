@@ -17,6 +17,9 @@ import kotlin.random.Random
  *   503, or the server saves the visit but the reply is lost on the way back. The second case is
  *   why uploads are keyed by visit id: the retry must not store the visit a second time.
  *
+ * - With [rejectNextUpload], the next request is refused with a 400, as a server that finds the
+ *   visit invalid would. That visit is not retried by itself.
+ *
  * It keeps what it received in memory only, so it starts empty each time the app starts.
  */
 class FakeVisitApi(
@@ -30,10 +33,20 @@ class FakeVisitApi(
     /** How many different visits the server holds. */
     val receivedCount: StateFlow<Int> = _receivedCount.asStateFlow()
 
+    private val _rejectNext = MutableStateFlow(false)
+
+    /** True while the next upload is set to be refused. */
+    val rejectNext: StateFlow<Boolean> = _rejectNext.asStateFlow()
+
+    fun rejectNextUpload(reject: Boolean) {
+        _rejectNext.value = reject
+    }
+
     override suspend fun upload(visit: Visit) {
         val current = settings()
         delay(current.latencyMs + if (visit.photoPath != null) PHOTO_UPLOAD_MS else 0)
         if (current.offline) throw IOException("No signal")
+        if (_rejectNext.compareAndSet(true, false)) throw ServerException(400)
         if (random.nextFloat() < current.failureRate) {
             if (random.nextBoolean()) throw ServerException(503)
             store(visit)
