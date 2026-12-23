@@ -32,7 +32,7 @@ import java.io.File
  * The form's state lives in [SavedStateHandle], so a half-filled visit survives Android killing
  * the app in the background, which is common when the camera app is opened on a low-end phone.
  *
- * The photo must come from the camera, and a fresh GPS fix is taken each time one is taken, so the
+ * The photo must come from the camera, and a fresh location fix is taken each time one is taken, so the
  * visit records where the agent was when they photographed the shop.
  */
 @OptIn(SavedStateHandleSaveableApi::class)
@@ -92,12 +92,13 @@ class LogVisitViewModel(
 
     /**
      * Takes a fix as soon as the form opens, to catch a fake-GPS app or a changed clock before
-     * the agent takes the photo. It also warms up the GPS, so the fix with the photo comes faster.
+     * the agent takes the photo. It also warms up GPS, so the fix with the photo comes faster.
      */
     fun checkDevice() {
         if (!locations.hasPermission()) return
         checkJob?.cancel()
         isCheckingDevice = true
+        val wasBlocked = deviceProblem != null
         checkJob = viewModelScope.launch {
             val result = locations.current()
             val problem = (result as? LocationResult.Failed)?.problem
@@ -110,7 +111,9 @@ class LogVisitViewModel(
                 result is LocationResult.Found -> deviceProblem = null
             }
             isCheckingDevice = false
-            if (deviceProblem == null && photoPath != null && location == null && !isLocating) locate()
+            // Just unblocked with a photo still waiting for its location: get it now. Otherwise the
+            // photo's own location request already has it in hand, or already gave its answer.
+            if (wasBlocked && deviceProblem == null && photoPath != null && location == null && !isLocating) locate()
         }
     }
 
@@ -182,7 +185,8 @@ class LogVisitViewModel(
      * answered the permission dialog: try again if that was what was missing.
      */
     fun onLocationSettingsMayHaveChanged() {
-        if (deviceProblem != null || location == null) checkDevice()
+        // While the photo's location is being taken, that request catches faking too.
+        if (deviceProblem != null || (location == null && !isLocating)) checkDevice()
         val problem = locationProblem ?: return
         if (problem != LocationProblem.NO_FIX && problem != LocationProblem.NOT_PRECISE && !problem.isTampering) locate()
     }

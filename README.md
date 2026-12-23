@@ -35,15 +35,18 @@ See [Run it](#run-it).
 **Quickest: install the APK.** On an Android 8.0+ phone with a camera, download
 [field-visits.apk](https://github.com/Sumant-Mourya/field-visits/releases/latest/download/field-visits.apk) from the
 [latest release](https://github.com/Sumant-Mourya/field-visits/releases/latest) and open it.
-Android asks you to allow installs from your browser the first time. It's a debug build signed
-with the standard debug key, so Play Protect may say it doesn't recognise the app. The server
-is a stub inside the app, so nothing you enter leaves the phone.
+Android asks you to allow installs from your browser the first time. It's the release build,
+shrunk with R8 to about 2 MB, and signed with the standard Android debug key rather than a store
+key, so Play Protect may say it doesn't recognise the app. A newer APK installs over an older
+one and keeps the visits. The server is a stub inside the app, so nothing you enter leaves the
+phone.
 
 **Or build it.** You need Android Studio (or JDK 17+ and the Android SDK with `ANDROID_HOME`
 set) and an emulator or phone on Android 8.0+. Start an emulator, then from the project folder:
 
 ```bash
 ./gradlew installDebug        # Windows: gradlew.bat installDebug
+./gradlew assembleRelease     # the small APK from the release page, in app/build/outputs/apk/release
 ```
 
 Open **Field Visits** on the emulator. Or open the folder in Android Studio and press Run.
@@ -94,10 +97,12 @@ A visit only counts if the agent was really at the shop, so the app makes a visi
 - **A shop-front photo is required, and it can only come from the camera.** There is no gallery
   option on purpose. A gallery picture could be an old one, or one someone else sent, so it would
   prove nothing. The camera writes the photo straight into the app's private storage.
-- **The location is recorded automatically when the photo is taken.** The app takes a fresh GPS
-  fix and saves the coordinates, the accuracy and the fix's own time with the visit. GPS needs no
-  mobile signal, so this works offline too. It never uses a "last known" location, which could
-  be from somewhere else earlier in the day. Retaking the photo takes a new fix.
+- **The location is recorded automatically when the photo is taken.** The app takes a fresh fix
+  and saves the coordinates, the accuracy and the fix's own time with the visit. It asks GPS and
+  Wi-Fi/network location at the same time. GPS needs no mobile signal, so this works offline
+  too, and Wi-Fi location covers the agent indoors, where GPS often gets nothing. It never uses a
+  "last known" location, which could be from somewhere else earlier in the day. Retaking the
+  photo takes a new fix.
 - **A visit can't be saved without both.** If location is off or not allowed, the form says so
   and offers a button to fix it.
 - **A fake GPS app blocks the form.** When the form opens, the app takes a fix to check the
@@ -149,10 +154,12 @@ A visit only counts if the agent was really at the shop, so the app makes a visi
   taken, the photo is shrunk to 1600 px on the long side and turned upright, so a 3–5 MB camera
   photo becomes a few hundred KB to send. Saving waits for this to finish. Photos from forms that
   were never saved are deleted a day later, when the app starts.
-- **Location:** `LocationReader` asks the platform `LocationManager` for one fresh fix (GPS, or
-  the network provider if GPS is off), with a 30 s timeout, and checks it against
-  `LocationRules`. It doesn't need Google Play services. Location permission is asked for when
-  the form opens.
+- **Location:** `LocationReader` asks the platform `LocationManager` for a fresh fix from GPS
+  and from the network provider (Wi-Fi, mobile masts) at the same time, and checks each one
+  against `LocationRules`. A good GPS fix is taken at once. A good network fix is taken if GPS
+  has nothing within 5 s of it. Faking seen by either one blocks the visit. After 30 s the best
+  fix so far is used, or the form says why there is none. It doesn't need Google Play services.
+  Location permission is asked for when the form opens.
 - **A half-filled form survives** Android killing the app while the camera is open (common on
   low-end phones), photo and location included, because the form lives in `SavedStateHandle`.
 - **The database is on version 2** (version 2 added the location). The upgrade is a Room
@@ -165,7 +172,7 @@ A visit only counts if the agent was really at the shop, so the app makes a visi
 app/src/main/java/com/fieldvisits/app/
   data/     Visit (Room entity), VisitDao, AppDatabase, VisitRepository, PhotoStore
   sync/     SyncEngine, SyncWorker, SyncScheduler, VisitApi, FakeVisitApi, ConnectivityObserver
-  location/ LocationReader (one fresh fix), LocationRules (fake GPS, precision, age, clock)
+  location/ LocationReader (GPS and network asked together), LocationRules (which fix counts)
   ui/       visits/ (today's list), log/ (the form), common/, theme/
   AppContainer.kt   hand-written dependency wiring
 app/src/test/          SyncEngineTest, FakeVisitApiTest, VisitFormValidatorTest,
@@ -182,7 +189,7 @@ app/src/androidTest/   VisitDaoTest (real SQLite: survives close/reopen, the syn
 | `SyncEngineTest` (13) | upload and mark synced; server error → failed + retry; a failed visit gets through later; a lost reply doesn't duplicate; losing the connection stops the run; one bad visit doesn't block the rest; oldest first; synced visits aren't re-sent; a visit stuck in SYNCING is re-sent; a visit logged mid-run goes out in that run; a refused visit (4xx) is rejected and not retried while the rest sync; 408 and 429 are still retried; a rejected visit sent again gets through |
 | `FakeVisitApiTest` (3) | the stub de-duplicates by id, fails while offline, fails at a 100% failure rate |
 | `VisitFormValidatorTest` (8) | the form rules: shop name, outcome, note length, the photo is required, a photo can't be saved before its location, a mock location is refused, a fake GPS app seen while the form is open blocks saving |
-| `LocationRulesTest` (7) | a fresh, precise GPS fix passes; a fake-GPS fix is refused however good it looks; a phone clock far from GPS time is caught; network fixes skip the clock check; a vague fix and an old fix are refused; only fake GPS and a changed clock count as tampering |
+| `LocationRulesTest` (13) | a fresh, precise GPS fix passes; a fake-GPS fix is refused however good it looks; a phone clock far from GPS time is caught; network fixes skip the clock check; a vague fix and an old fix are refused; only fake GPS and a changed clock count as tampering. With GPS and Wi-Fi asked together (virtual time): indoors the Wi-Fi fix is used after giving GPS 5 s; a GPS fix in that time wins; a GPS fix is taken at once; if GPS gives up the Wi-Fi fix is used straight away; faking seen by either blocks the visit; with no good fix it says why |
 | `PhotoStoreTest` (4) | a 12 MP photo is cut to 1600 px keeping its shape; small photos aren't enlarged; the decode sample size; only old photos no visit uses are deleted |
 | `VisitDaoTest` (4, on device) | a visit survives closing and reopening the database, location included; the sync-status SQL; "today" filtering and order; a rejected visit isn't picked up again until it's sent again |
 | `PhotoShrinkTest` (1, on device) | a sideways 12 MP camera JPEG becomes an upright 1200 × 1600, smaller file, with no temp file left |
@@ -214,7 +221,11 @@ app/src/androidTest/   VisitDaoTest (real SQLite: survives close/reopen, the syn
   a rooted phone that fakes GPS at a lower level. The server-side checks above are what would
   catch that. The clock check only works on GPS fixes, since a network fix carries the phone's
   own time.
-- An agent indoors with no fix better than 100 m can't save a visit until they step outside (or
-  near a window). That is on purpose, since the photo is of the shop front.
+- Indoors, the visit uses Wi-Fi/network location when GPS gets nothing. With neither good to
+  100 m (deep inside, or the phone's network location turned off), the agent can't save until
+  they move near a window or step outside. That is on purpose, since the photo is of the shop
+  front.
+- The emulator has no network location, so the Wi-Fi path is covered by `LocationRulesTest`
+  rather than on the emulator.
 - Visits logged before version 2 have no photo requirement or location, and show
   *Location: Not recorded*.

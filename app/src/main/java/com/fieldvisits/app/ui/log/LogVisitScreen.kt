@@ -470,7 +470,7 @@ private fun BlockedBanner(
     }
 }
 
-/** Where the photo was taken: a fresh GPS fix, which works without mobile signal. */
+/** Where the photo was taken: a fresh fix from GPS (works without mobile signal) or Wi-Fi indoors. */
 @Composable
 private fun LocationRow(
     location: VisitLocation?,
@@ -509,7 +509,7 @@ private fun LocationRow(
                     color = if (isError && !failed && location == null) MaterialTheme.colorScheme.error else Color.Unspecified,
                 )
                 val detail = when {
-                    isLocating -> "GPS works without mobile signal"
+                    isLocating -> "Works without mobile signal"
                     location != null -> "${location.coordinates()}  ·  ${location.accuracyLabel()}"
                     else -> null
                 }
@@ -521,7 +521,7 @@ private fun LocationRow(
                     )
                 }
             }
-            if (failed && problem != null) {
+            if (failed) {
                 TextButton(onClick = { onFix(problem) }) {
                     Text(
                         when (problem) {

@@ -43,8 +43,8 @@ data class Visit(
 )
 
 /**
- * A GPS fix taken on the phone at the moment the shop photo was taken. GPS needs no mobile signal,
- * so this works offline too. Serializable so the form can keep it across Android killing the app.
+ * A fix taken on the phone at the moment the shop photo was taken: GPS, which needs no mobile
+ * signal, or Wi-Fi/network location indoors. Serializable so the form can keep it across Android killing the app.
  */
 data class VisitLocation(
     val latitude: Double,

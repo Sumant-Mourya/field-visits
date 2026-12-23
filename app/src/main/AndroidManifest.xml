@@ -12,7 +12,7 @@
     <uses-feature
         android:name="android.hardware.camera"
         android:required="true" />
-    <!-- The network location provider is used if a phone has no GPS. -->
+    <!-- The network location provider (Wi-Fi, mobile masts) is also used, e.g. indoors or with no GPS. -->
     <uses-feature
         android:name="android.hardware.location.gps"
         android:required="false" />

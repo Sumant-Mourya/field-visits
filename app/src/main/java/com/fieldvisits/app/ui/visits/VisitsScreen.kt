@@ -558,7 +558,7 @@ private fun LocationDetail(visit: Visit) {
             )
             if (location != null) {
                 Text(
-                    "GPS fix at ${formatTime(location.capturedAt)}",
+                    "Located at ${formatTime(location.capturedAt)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

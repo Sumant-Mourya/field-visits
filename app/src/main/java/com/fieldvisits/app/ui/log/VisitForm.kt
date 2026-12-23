@@ -61,8 +61,8 @@ val LocationProblem.message: String
         LocationProblem.NO_PERMISSION -> "Allow location access to log this visit"
         LocationProblem.LOCATION_OFF -> "Turn on location to log this visit"
         LocationProblem.PRECISE_NEEDED -> "Allow precise location to log this visit"
-        LocationProblem.NO_FIX -> "Couldn't get a GPS fix. Step outside and try again."
-        LocationProblem.NOT_PRECISE -> "Location isn't precise enough. Step outside and try again."
+        LocationProblem.NO_FIX -> "Couldn't get your location. Move near a window or step outside, then try again."
+        LocationProblem.NOT_PRECISE -> "Location isn't precise enough. Move near a window or step outside, then try again."
         LocationProblem.MOCKED -> "A fake GPS app is on. Turn it off in Developer options to log visits."
         LocationProblem.CLOCK_WRONG -> "The phone's clock doesn't match GPS time. Turn on automatic date and time."
     }

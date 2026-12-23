@@ -12,6 +12,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.location.LocationCompat
 import androidx.core.location.LocationManagerCompat
 import com.fieldvisits.app.data.VisitLocation
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -77,6 +82,89 @@ object LocationRules {
         fix.accuracyMeters > MAX_ACCURACY_M -> LocationProblem.NOT_PRECISE
         else -> null
     }
+
+    /**
+     * How long a good network fix waits for GPS to come up with one. GPS is preferred: it is
+     * usually more precise, and its time can be checked against the phone's clock.
+     */
+    val GPS_GRACE: Duration = 5.seconds
+
+    /** A fix after [check]: where it is, whether it came from GPS, and what's wrong with it, if anything. */
+    data class Candidate(val location: VisitLocation, val fromGps: Boolean, val problem: LocationProblem?)
+
+    /**
+     * Decides early from the fixes so far, or returns null to keep waiting: faking seen anywhere
+     * wins, then a good GPS fix. A good network fix waits, since GPS may still come.
+     */
+    fun pick(candidates: List<Candidate>): LocationResult? {
+        for (tampering in listOf(LocationProblem.MOCKED, LocationProblem.CLOCK_WRONG)) {
+            if (candidates.any { it.problem == tampering }) return LocationResult.Failed(tampering)
+        }
+        return candidates.firstOrNull { it.fromGps && it.problem == null }?.let { LocationResult.Found(it.location) }
+    }
+
+    /** Decides once no more fixes are coming: as [pick], else the most precise good fix, else why not. */
+    fun settle(candidates: List<Candidate>): LocationResult {
+        pick(candidates)?.let { return it }
+        candidates.filter { it.problem == null }.minByOrNull { it.location.accuracyMeters }
+            ?.let { return LocationResult.Found(it.location) }
+        val vague = candidates.any { it.problem == LocationProblem.NOT_PRECISE }
+        return LocationResult.Failed(if (vague) LocationProblem.NOT_PRECISE else LocationProblem.NO_FIX)
+    }
+
+    /**
+     * Asks every source at once and decides as their fixes come in. A good GPS fix is taken at
+     * once. A good network fix is taken if GPS has nothing within [gpsGrace] of it, which is what
+     * makes logging work indoors. After [timeout], the best fix so far is used. Plain coroutines,
+     * so the timing is unit-tested with virtual time.
+     */
+    suspend fun firstGoodFix(
+        sources: List<suspend () -> Candidate?>,
+        timeout: Duration,
+        gpsGrace: Duration = GPS_GRACE,
+    ): LocationResult = coroutineScope {
+        val events = Channel<Event>(Channel.UNLIMITED)
+        sources.forEach { source -> launch { events.send(Event.Answer(source())) } }
+        val candidates = mutableListOf<Candidate>()
+        var answered = 0
+        var graceStarted = false
+        var graceOver = false
+
+        val result = withTimeoutOrNull(timeout) {
+            var decision: LocationResult? = if (sources.isEmpty()) settle(candidates) else null
+            while (decision == null) {
+                when (val event = events.receive()) {
+                    is Event.Answer -> {
+                        answered++
+                        val candidate = event.candidate
+                        if (candidate != null) {
+                            candidates += candidate
+                            if (!graceStarted && !candidate.fromGps && candidate.problem == null) {
+                                graceStarted = true
+                                this@coroutineScope.launch {
+                                    delay(gpsGrace)
+                                    events.send(Event.GraceOver)
+                                }
+                            }
+                        }
+                    }
+                    Event.GraceOver -> graceOver = true
+                }
+                val noMoreComing = answered == sources.size || graceOver
+                decision = if (noMoreComing) settle(candidates) else pick(candidates)
+            }
+            decision
+        } ?: settle(candidates)
+
+        // Stop the location requests still running: the decision is made.
+        coroutineContext.cancelChildren()
+        result
+    }
+
+    private sealed interface Event {
+        data class Answer(val candidate: Candidate?) : Event
+        data object GraceOver : Event
+    }
 }
 
 sealed interface LocationResult {
@@ -85,9 +173,11 @@ sealed interface LocationResult {
 }
 
 /**
- * Takes one fresh fix from the phone's own GPS (or the network provider if GPS is off), and only
- * returns it if it passes [LocationRules]: not from a fake-GPS app, precise, recent, and with the
- * phone's clock agreeing with GPS time.
+ * Takes one fresh fix for the visit. GPS and the network provider (Wi-Fi and mobile masts) are
+ * asked at the same time, because indoors GPS often gets nothing while Wi-Fi location is good to
+ * 20–50 m. Every fix is checked against [LocationRules]: not from a fake-GPS app, precise, recent,
+ * and with the phone's clock agreeing with GPS time. [LocationRules.firstGoodFix] decides which
+ * fix to take.
  *
  * It uses the platform LocationManager rather than Google Play services, so it also works on
  * phones without them. It never falls back to a "last known" location: a fix from earlier in the
@@ -100,7 +190,6 @@ class LocationReader(private val context: Context) {
     fun hasPermission(): Boolean = isGranted(Manifest.permission.ACCESS_FINE_LOCATION) ||
         isGranted(Manifest.permission.ACCESS_COARSE_LOCATION)
 
-    @SuppressLint("MissingPermission") // Checked by hasPermission() first.
     suspend fun current(timeout: Duration = 30.seconds): LocationResult {
         if (!hasPermission()) return LocationResult.Failed(LocationProblem.NO_PERMISSION)
         if (!isGranted(Manifest.permission.ACCESS_FINE_LOCATION)) {
@@ -110,46 +199,49 @@ class LocationReader(private val context: Context) {
         if (!LocationManagerCompat.isLocationEnabled(manager)) {
             return LocationResult.Failed(LocationProblem.LOCATION_OFF)
         }
-        val provider = when {
-            manager.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-            manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
-            else -> return LocationResult.Failed(LocationProblem.LOCATION_OFF)
+        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .filter { manager.isProviderEnabled(it) }
+        if (providers.isEmpty()) return LocationResult.Failed(LocationProblem.LOCATION_OFF)
+
+        val sources = providers.map { provider -> suspend { fixFrom(manager, provider)?.let(::toCandidate) } }
+        return LocationRules.firstGoodFix(sources, timeout)
+    }
+
+    /** One fresh fix from [provider], or null if it has none (the platform gives up after 30 s). */
+    @SuppressLint("MissingPermission") // current() checks the permission first.
+    private suspend fun fixFrom(manager: LocationManager, provider: String): Location? =
+        suspendCancellableCoroutine { continuation ->
+            val signal = CancellationSignal()
+            continuation.invokeOnCancellation { signal.cancel() }
+            LocationManagerCompat.getCurrentLocation(
+                manager,
+                provider,
+                signal,
+                ContextCompat.getMainExecutor(context),
+            ) { location -> continuation.resume(location) }
         }
 
-        val fix = withTimeoutOrNull(timeout) {
-            suspendCancellableCoroutine<Location?> { continuation ->
-                val signal = CancellationSignal()
-                continuation.invokeOnCancellation { signal.cancel() }
-                LocationManagerCompat.getCurrentLocation(
-                    manager,
-                    provider,
-                    signal,
-                    ContextCompat.getMainExecutor(context),
-                ) { location -> continuation.resume(location) }
-            }
-        } ?: return LocationResult.Failed(LocationProblem.NO_FIX)
-
+    private fun toCandidate(fix: Location): LocationRules.Candidate {
+        val fromGps = fix.provider == LocationManager.GPS_PROVIDER
         val problem = LocationRules.check(
             LocationRules.Fix(
                 isMock = LocationCompat.isMock(fix),
                 accuracyMeters = if (fix.hasAccuracy()) fix.accuracy else Float.MAX_VALUE,
                 ageMs = (SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos) / 1_000_000,
                 time = fix.time,
-                fromGps = fix.provider == LocationManager.GPS_PROVIDER,
+                fromGps = fromGps,
             ),
             phoneTime = System.currentTimeMillis(),
         )
-        if (problem != null) return LocationResult.Failed(problem)
-        return LocationResult.Found(
-            VisitLocation(
-                latitude = fix.latitude,
-                longitude = fix.longitude,
-                accuracyMeters = fix.accuracy,
-                // The fix's own time (GPS time for a GPS fix), not the phone's clock, which the
-                // agent could change.
-                capturedAt = fix.time,
-            ),
+        val location = VisitLocation(
+            latitude = fix.latitude,
+            longitude = fix.longitude,
+            accuracyMeters = fix.accuracy,
+            // The fix's own time (GPS time for a GPS fix), not the phone's clock, which the agent
+            // could change.
+            capturedAt = fix.time,
         )
+        return LocationRules.Candidate(location, fromGps, problem)
     }
 
     private fun isGranted(permission: String) =
