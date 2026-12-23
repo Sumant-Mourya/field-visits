@@ -19,16 +19,20 @@ Kotlin · Jetpack Compose (Material 3) · Room · WorkManager · Coil
 **Try it on a phone:** [download field-visits.apk](https://github.com/Sumant-Mourya/field-visits/releases/latest/download/field-visits.apk) (Android 8.0+, needs a camera).
 See [Run it](#run-it).
 
-**Demo video (3 min):** [docs/demo.mp4](docs/demo.mp4). Recorded on an API 35 emulator:
+**Demo video (5 min):** [docs/demo.mp4](docs/demo.mp4). Recorded on an API 35 emulator with the
+release APK. A caption at the top names each step:
 
-1. Open the form and allow location. Saving an empty form shows what's required, including
-   the shop photo.
-2. Fill it in and take the photo with the camera. The GPS location is saved with it. Save:
-   *Syncing*, then *Synced*.
-3. Aeroplane mode on. Two more visits are logged, each with a camera photo, and the location
-   still works with no signal. They wait on the phone (*Waiting to sync*).
-4. The app is force-stopped and reopened. The visits are still there.
-5. Aeroplane mode off. The visits sync by themselves.
+1. Open the form and allow location. Saving an empty form shows what's required. Fill it in and
+   take the photo with the camera. The location is saved with it. Save: *Synced*. The fake
+   server fails 30% of uploads by default, so a retry may show first.
+2. Aeroplane mode on. Another visit is logged with a camera photo, and the location still works
+   with no signal. It waits on the phone (*Waiting to sync*).
+3. The app is force-stopped and reopened. The visit is still there.
+4. Aeroplane mode off. It syncs by itself.
+5. In the test panel, the server is set to refuse the next upload. That visit shows *Rejected by
+   server* and isn't retried. **Send again** in its detail sheet gets it through.
+6. A fake GPS app is switched on (from adb, as the mock location app). The form shows *Visits
+   are blocked on this phone* and the camera is locked. With it off, **Check again** unlocks it.
 
 ## Run it
 
