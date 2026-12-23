@@ -16,6 +16,9 @@ Kotlin · Jetpack Compose (Material 3) · Room · WorkManager · Coil
   <img src="docs/screenshots/fake-gps-blocked.png" width="190" alt="A fake GPS app is on: the form is blocked">
 </p>
 
+**Try it on a phone:** [download field-visits.apk](https://github.com/Sumant-Mourya/field-visits/releases/latest/download/field-visits.apk) (Android 8.0+, needs a camera).
+See [Run it](#run-it).
+
 **Demo video (3 min):** [docs/demo.mp4](docs/demo.mp4). Recorded on an API 35 emulator:
 
 1. Open the form and allow location. Saving an empty form shows what's required, including
@@ -29,8 +32,15 @@ Kotlin · Jetpack Compose (Material 3) · Room · WorkManager · Coil
 
 ## Run it
 
-You need Android Studio (or JDK 17+ and the Android SDK with `ANDROID_HOME` set) and an emulator
-or phone on Android 8.0+. Start an emulator, then from the project folder:
+**Quickest: install the APK.** On an Android 8.0+ phone with a camera, download
+[field-visits.apk](https://github.com/Sumant-Mourya/field-visits/releases/latest/download/field-visits.apk) from the
+[latest release](https://github.com/Sumant-Mourya/field-visits/releases/latest) and open it.
+Android asks you to allow installs from your browser the first time. It's a debug build signed
+with the standard debug key, so Play Protect may say it doesn't recognise the app. The server
+is a stub inside the app, so nothing you enter leaves the phone.
+
+**Or build it.** You need Android Studio (or JDK 17+ and the Android SDK with `ANDROID_HOME`
+set) and an emulator or phone on Android 8.0+. Start an emulator, then from the project folder:
 
 ```bash
 ./gradlew installDebug        # Windows: gradlew.bat installDebug
