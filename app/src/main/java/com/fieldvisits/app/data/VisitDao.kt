@@ -17,6 +17,10 @@ interface VisitDao {
     @Query("SELECT * FROM visits WHERE createdAt >= :fromMillis AND createdAt < :toMillis ORDER BY createdAt DESC")
     fun observeBetween(fromMillis: Long, toMillis: Long): Flow<List<Visit>>
 
+    /** Visits from before [beforeMillis] that haven't reached the server, newest first. */
+    @Query("SELECT * FROM visits WHERE createdAt < :beforeMillis AND syncStatus != 'SYNCED' ORDER BY createdAt DESC")
+    fun observeNotSyncedBefore(beforeMillis: Long): Flow<List<Visit>>
+
     /**
      * Everything still to send, oldest first. A row still marked SYNCING here was cut off when the
      * process died mid-upload, so it is sent again (the server de-duplicates by id). REJECTED rows

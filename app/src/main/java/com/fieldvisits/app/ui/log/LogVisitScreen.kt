@@ -9,29 +9,40 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.LocationOff
@@ -42,13 +53,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -57,6 +64,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,9 +76,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
@@ -84,11 +106,12 @@ import com.fieldvisits.app.data.Outcome
 import com.fieldvisits.app.data.VisitLocation
 import com.fieldvisits.app.location.LocationProblem
 import com.fieldvisits.app.ui.common.accuracyLabel
+import com.fieldvisits.app.ui.common.colors
 import com.fieldvisits.app.ui.common.coordinates
 import com.fieldvisits.app.ui.common.icon
 import com.fieldvisits.app.ui.common.label
-import kotlinx.coroutines.launch
 import java.io.File
+import kotlinx.coroutines.launch
 
 @Composable
 fun LogVisitRoute(
@@ -177,6 +200,7 @@ fun LogVisitRoute(
         isCheckingDevice = viewModel.isCheckingDevice,
         errors = errors,
         isSaving = viewModel.isSaving,
+        saveFailures = viewModel.saveFailures,
         snackbarHostState = snackbarHostState,
         onShopNameChange = viewModel::onShopNameChange,
         onOutcomeSelected = viewModel::onOutcomeSelected,
@@ -215,7 +239,7 @@ fun LogVisitRoute(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LogVisitScreen(
     shopName: String,
@@ -229,6 +253,7 @@ private fun LogVisitScreen(
     isCheckingDevice: Boolean,
     errors: VisitFormErrors,
     isSaving: Boolean,
+    saveFailures: Int,
     snackbarHostState: SnackbarHostState,
     onShopNameChange: (String) -> Unit,
     onOutcomeSelected: (Outcome) -> Unit,
@@ -239,25 +264,68 @@ private fun LogVisitScreen(
     onSave: () -> Unit,
     onClose: () -> Unit,
 ) {
+    // A tap outside the text fields, or leaving for the camera, puts the keyboard and cursor away.
+    val focusManager = LocalFocusManager.current
+
+    // After a Save that found problems, bring the first one into view: the photo comes first, so
+    // a problem lower down could otherwise go unseen.
+    val photoSection = remember { BringIntoViewRequester() }
+    val shopSection = remember { BringIntoViewRequester() }
+    val outcomeSection = remember { BringIntoViewRequester() }
+    val noteSection = remember { BringIntoViewRequester() }
+    LaunchedEffect(saveFailures) {
+        if (saveFailures == 0) return@LaunchedEffect
+        when {
+            errors.photo != null || errors.location != null -> photoSection.bringIntoView()
+            errors.shopName != null -> shopSection.bringIntoView()
+            errors.outcome != null -> outcomeSection.bringIntoView()
+            errors.note != null -> noteSection.bringIntoView()
+        }
+    }
+
+    val photoDone = photoPath != null && location != null
+    val stepsDone = listOf(photoDone, shopName.isNotBlank(), outcome != null).count { it }
+    val background = MaterialTheme.colorScheme.surfaceContainerLow
+
     Scaffold(
+        containerColor = background,
         topBar = {
             TopAppBar(
-                title = { Text("Log a visit") },
+                title = {
+                    Column {
+                        Text("Log a visit", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            if (stepsDone == 3) "Ready to save" else "$stepsDone of 3 steps done",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
                 },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = background, scrolledContainerColor = background),
             )
         },
-        bottomBar = { SaveBar(isSaving = isSaving, onSave = onSave) },
+        bottomBar = {
+            SaveBar(
+                isSaving = isSaving,
+                onSave = {
+                    focusManager.clearFocus()
+                    onSave()
+                },
+            )
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
         Column(
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
+                .pointerInput(Unit) { detectTapGestures(onTap = { focusManager.clearFocus() }) }
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp),
         ) {
             if (deviceProblem != null) {
                 BlockedBanner(
@@ -267,7 +335,38 @@ private fun LogVisitScreen(
                     onCheckAgain = onCheckDeviceAgain,
                 )
             }
-            FormSection(title = "Shop") {
+
+            StepCard(
+                step = 1,
+                title = "Shop front photo",
+                done = photoDone,
+                error = errors.photo,
+                modifier = Modifier.bringIntoViewRequester(photoSection),
+            ) {
+                PhotoField(
+                    photoPath = photoPath,
+                    location = location,
+                    isLocating = isLocating,
+                    enabled = deviceProblem == null,
+                    isError = errors.photo != null,
+                    onTakePhoto = {
+                        focusManager.clearFocus()
+                        onTakePhoto()
+                    },
+                )
+                // Problems with the location get a row of their own, with the way to fix them.
+                if (photoPath != null && location == null && !isLocating) {
+                    LocationProblemRow(problem = locationProblem, isError = errors.location != null, onFix = onFixLocation)
+                }
+            }
+
+            StepCard(
+                step = 2,
+                title = "Shop",
+                done = shopName.isNotBlank(),
+                error = null,
+                modifier = Modifier.bringIntoViewRequester(shopSection),
+            ) {
                 OutlinedTextField(
                     value = shopName,
                     onValueChange = onShopNameChange,
@@ -286,32 +385,24 @@ private fun LogVisitScreen(
                 )
             }
 
-            FormSection(title = "How did it go?", error = errors.outcome) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Outcome.entries.forEach { option ->
-                        val selected = outcome == option
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onOutcomeSelected(option) },
-                            label = { Text(option.label) },
-                            leadingIcon = {
-                                Icon(
-                                    if (selected) Icons.Rounded.Check else option.icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                )
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.height(40.dp),
-                        )
-                    }
-                }
+            StepCard(
+                step = 3,
+                title = "How did it go?",
+                done = outcome != null,
+                error = errors.outcome,
+                modifier = Modifier.bringIntoViewRequester(outcomeSection),
+            ) {
+                OutcomeGrid(selected = outcome, isError = errors.outcome != null, onSelect = onOutcomeSelected)
             }
 
-            FormSection(title = "Note", optional = true) {
+            StepCard(
+                step = null,
+                title = "Note",
+                done = false,
+                error = null,
+                optional = true,
+                modifier = Modifier.bringIntoViewRequester(noteSection),
+            ) {
                 OutlinedTextField(
                     value = note,
                     onValueChange = onNoteChange,
@@ -324,28 +415,110 @@ private fun LogVisitScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     },
-                    minLines = 4,
+                    minLines = 3,
                     maxLines = 8,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+}
 
-            FormSection(title = "Shop front photo", error = errors.photo) {
-                PhotoField(
-                    photoPath = photoPath,
-                    enabled = deviceProblem == null,
-                    isError = errors.photo != null,
-                    onTakePhoto = onTakePhoto,
-                )
-                if (photoPath != null) {
-                    LocationRow(
-                        location = location,
-                        problem = locationProblem,
-                        isLocating = isLocating,
-                        isError = errors.location != null,
-                        onFix = onFixLocation,
+/** One step of the form on its own card, with a number that turns into a tick once it's done. */
+@Composable
+private fun StepCard(
+    step: Int?,
+    title: String,
+    done: Boolean,
+    error: String?,
+    modifier: Modifier = Modifier,
+    optional: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = colors.surfaceContainerLowest,
+        border = BorderStroke(1.dp, if (error != null) colors.error else colors.outlineVariant.copy(alpha = 0.7f)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.semantics(mergeDescendants = true) {
+                    heading()
+                    if (done) stateDescription = "Done"
+                },
+            ) {
+                if (step != null) {
+                    StepMarker(step = step, done = done, isError = error != null)
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                if (optional) {
+                    Spacer(Modifier.width(8.dp))
+                    Text("Optional", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                }
+            }
+            content()
+            if (error != null) {
+                Text(error, style = MaterialTheme.typography.bodySmall, color = colors.error)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepMarker(step: Int, done: Boolean, isError: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val fill by animateColorAsState(if (done) colors.primary else Color.Transparent, label = "step")
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(26.dp)
+            .clip(CircleShape)
+            .background(fill)
+            .border(
+                width = 1.5.dp,
+                color = when {
+                    done -> colors.primary
+                    isError -> colors.error
+                    else -> colors.outline
+                },
+                shape = CircleShape,
+            ),
+    ) {
+        if (done) {
+            Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(16.dp))
+        } else {
+            Text(
+                "$step",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (isError) colors.error else colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** The four outcomes as a 2 x 2 grid of large buttons: quick to hit outdoors, one hand, in the sun. */
+@Composable
+private fun OutcomeGrid(selected: Outcome?, isError: Boolean, onSelect: (Outcome) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.selectableGroup()) {
+        Outcome.entries.chunked(2).forEach { row ->
+            // Both buttons in a row take the taller one's height when large text wraps a label.
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(IntrinsicSize.Min)) {
+                row.forEach { option ->
+                    OutcomeOption(
+                        option = option,
+                        selected = option == selected,
+                        isError = isError,
+                        onClick = { onSelect(option) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                     )
                 }
             }
@@ -353,57 +526,120 @@ private fun LogVisitScreen(
     }
 }
 
+/** Picked, an outcome takes the colour it has on the visit cards. */
 @Composable
-private fun FormSection(
-    title: String,
-    optional: Boolean = false,
-    error: String? = null,
-    content: @Composable () -> Unit,
+private fun OutcomeOption(
+    option: Outcome,
+    selected: Boolean,
+    isError: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            if (optional) {
-                Spacer(Modifier.width(8.dp))
-                Text("Optional", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val scheme = MaterialTheme.colorScheme
+    val tone = option.colors()
+    val shape = RoundedCornerShape(16.dp)
+    val container by animateColorAsState(if (selected) tone.container else scheme.surfaceContainerLow, label = "fill")
+    Surface(
+        shape = shape,
+        color = container,
+        contentColor = if (selected) tone.content else scheme.onSurface,
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = when {
+                selected -> tone.content
+                isError -> scheme.error
+                else -> scheme.outlineVariant.copy(alpha = 0.6f)
+            },
+        ),
+        modifier = modifier
+            .heightIn(min = 60.dp)
+            .clip(shape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Icon(
+                option.icon,
+                contentDescription = null,
+                tint = if (selected) tone.content else scheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+            Text(option.label, style = MaterialTheme.typography.labelLarge, maxLines = 2, modifier = Modifier.weight(1f))
+            if (selected) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
             }
-        }
-        content()
-        if (error != null) {
-            Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
     }
 }
 
-/** Camera only: a picture from the gallery could be old, or of a shop the agent never visited. */
+/**
+ * Camera only: a picture from the gallery could be old, or of a shop the agent never visited.
+ * Once taken, where it was taken shows on the photo itself.
+ */
 @Composable
-private fun PhotoField(photoPath: String?, enabled: Boolean, isError: Boolean, onTakePhoto: () -> Unit) {
+private fun PhotoField(
+    photoPath: String?,
+    location: VisitLocation?,
+    isLocating: Boolean,
+    enabled: Boolean,
+    isError: Boolean,
+    onTakePhoto: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
     if (photoPath == null) {
-        OutlinedButton(
+        val dash = if (isError) scheme.error else scheme.primary.copy(alpha = if (enabled) 0.55f else 0.25f)
+        Surface(
             onClick = onTakePhoto,
             enabled = enabled,
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(
-                1.dp,
-                if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
-            ),
+            shape = shape,
+            color = scheme.primaryContainer.copy(alpha = if (enabled) 0.35f else 0.15f),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(120.dp),
+                .heightIn(min = 176.dp) // grows with large text rather than clipping it
+                .drawBehind {
+                    val stroke = 1.5.dp.toPx()
+                    drawRoundRect(
+                        color = dash,
+                        topLeft = Offset(stroke / 2, stroke / 2),
+                        size = Size(size.width - stroke, size.height - stroke),
+                        cornerRadius = CornerRadius(16.dp.toPx()),
+                        style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f))),
+                    )
+                },
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(28.dp))
-                Spacer(Modifier.height(6.dp))
-                Text("Take photo", style = MaterialTheme.typography.titleSmall)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(16.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (enabled) scheme.primary else scheme.onSurface.copy(alpha = 0.12f),
+                    contentColor = if (enabled) scheme.onPrimary else scheme.onSurface.copy(alpha = 0.38f),
+                ) {
+                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.padding(16.dp).size(28.dp))
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Take photo",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (enabled) Color.Unspecified else scheme.onSurface.copy(alpha = 0.38f),
+                )
+                Spacer(Modifier.height(2.dp))
                 Text(
                     if (enabled) "Camera only. Your location is saved with it." else "Blocked until the problem above is fixed",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = scheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
             }
         }
     } else {
-        Box {
+        Box(Modifier.clip(shape)) {
             AsyncImage(
                 model = File(photoPath),
                 contentDescription = "Shop front photo",
@@ -411,16 +647,56 @@ private fun PhotoField(photoPath: String?, enabled: Boolean, isError: Boolean, o
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(4f / 3f)
-                    .clip(RoundedCornerShape(16.dp)),
+                    .background(scheme.surfaceVariant),
             )
-            FilledTonalIconButton(
+            Surface(
                 onClick = onTakePhoto,
                 enabled = enabled,
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.55f),
+                contentColor = Color.White,
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(10.dp),
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .semantics { contentDescription = "Retake photo" },
             ) {
-                Icon(Icons.Rounded.PhotoCamera, contentDescription = "Retake photo")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                ) {
+                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Retake", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            if (location != null || isLocating) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))))
+                        .padding(start = 14.dp, end = 14.dp, top = 28.dp, bottom = 12.dp),
+                ) {
+                    if (isLocating) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, color = Color.White, modifier = Modifier.size(18.dp))
+                    } else {
+                        Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            if (location != null) "Location saved with the photo" else "Getting your location…",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                        )
+                        Text(
+                            location?.let { "${it.coordinates()}  ·  ${it.accuracyLabel()}" } ?: "Works without mobile signal",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.85f),
+                        )
+                    }
+                }
             }
         }
     }
@@ -438,7 +714,7 @@ private fun BlockedBanner(
     onCheckAgain: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
         modifier = Modifier.fillMaxWidth(),
@@ -470,58 +746,30 @@ private fun BlockedBanner(
     }
 }
 
-/** Where the photo was taken: a fresh fix from GPS (works without mobile signal) or Wi-Fi indoors. */
+/** The photo is there but its location isn't: why, and the way to fix it. */
 @Composable
-private fun LocationRow(
-    location: VisitLocation?,
-    problem: LocationProblem?,
-    isLocating: Boolean,
-    isError: Boolean,
-    onFix: (LocationProblem) -> Unit,
-) {
-    val failed = problem != null && !isLocating
+private fun LocationProblemRow(problem: LocationProblem?, isError: Boolean, onFix: (LocationProblem) -> Unit) {
+    val strong = problem != null || isError
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (failed) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = if (failed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+        color = if (strong) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = if (strong) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         ) {
-            when {
-                isLocating -> CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                location != null -> Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                else -> Icon(Icons.Rounded.LocationOff, contentDescription = null)
-            }
-            Column(Modifier.weight(1f)) {
-                val title = when {
-                    isLocating -> "Getting your location…"
-                    location != null -> "Location saved with the photo"
-                    problem != null -> problem.message
-                    else -> "Location not taken yet"
-                }
-                Text(
-                    title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isError && !failed && location == null) MaterialTheme.colorScheme.error else Color.Unspecified,
-                )
-                val detail = when {
-                    isLocating -> "Works without mobile signal"
-                    location != null -> "${location.coordinates()}  ·  ${location.accuracyLabel()}"
-                    else -> null
-                }
-                if (detail != null) {
-                    Text(
-                        detail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (failed) {
+            Icon(Icons.Rounded.LocationOff, contentDescription = null)
+            Text(
+                problem?.message ?: "Location not taken yet",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 6.dp),
+            )
+            if (problem != null) {
                 TextButton(onClick = { onFix(problem) }) {
                     Text(
                         when (problem) {
@@ -540,23 +788,22 @@ private fun LocationRow(
 @Composable
 private fun SaveBar(isSaving: Boolean, onSave: () -> Unit) {
     Surface(
-        tonalElevation = 2.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shadowElevation = 12.dp,
     ) {
         Column(
             modifier = Modifier
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
             Button(
                 onClick = onSave,
                 enabled = !isSaving,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp),
+                    .height(56.dp),
             ) {
                 if (isSaving) {
                     CircularProgressIndicator(
@@ -567,7 +814,7 @@ private fun SaveBar(isSaving: Boolean, onSave: () -> Unit) {
                 } else {
                     Icon(Icons.Rounded.Check, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Save visit", style = MaterialTheme.typography.titleSmall)
+                    Text("Save visit", style = MaterialTheme.typography.titleMedium)
                 }
             }
             Text(

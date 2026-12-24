@@ -134,26 +134,67 @@ fun SyncBadge(status: SyncStatus, modifier: Modifier = Modifier) {
     }
 }
 
+/** Each outcome has its own colour, so a day's results read at a glance. */
 @Composable
-fun OutcomeLabel(outcome: Outcome, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(outcome.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-        Text(outcome.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+fun Outcome.colors(): StatusColors {
+    val dark = isSystemInDarkTheme()
+    return when (this) {
+        Outcome.ORDER_PLACED ->
+            if (dark) StatusColors(Color(0xFF12392D), Color(0xFF8FD5BC)) else StatusColors(Color(0xFFD5EFE4), Color(0xFF0F5A45))
+        Outcome.FOLLOW_UP ->
+            if (dark) StatusColors(Color(0xFF172B4D), Color(0xFF93C5FD)) else StatusColors(Color(0xFFDBEAFE), Color(0xFF1E40AF))
+        Outcome.NO_ORDER ->
+            if (dark) StatusColors(Color(0xFF43260F), Color(0xFFFDBA74)) else StatusColors(Color(0xFFFFEDD5), Color(0xFF9A3412))
+        Outcome.SHOP_CLOSED ->
+            if (dark) StatusColors(Color(0xFF2A3136), Color(0xFFB8C2C8)) else StatusColors(Color(0xFFE9EDF0), Color(0xFF3F4A52))
+    }
+}
+
+/** The visit's outcome as a filled pill in its colour. */
+@Composable
+fun OutcomePill(outcome: Outcome, modifier: Modifier = Modifier) {
+    val colors = outcome.colors()
+    Surface(color = colors.container, contentColor = colors.content, shape = CircleShape, modifier = modifier) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(outcome.icon, contentDescription = null, modifier = Modifier.size(15.dp))
+            Text(outcome.label, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+/**
+ * Sync state on a visit card: a quiet "Synced" once it's on the server (the usual case), and the
+ * full coloured badge while it still needs attention.
+ */
+@Composable
+fun SyncIndicator(status: SyncStatus, modifier: Modifier = Modifier) {
+    if (status == SyncStatus.SYNCED) {
+        val color = status.colors().content
+        Row(
+            modifier = modifier.padding(vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(status.icon, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+            Text(status.label, style = MaterialTheme.typography.labelMedium, color = color)
+        }
+    } else {
+        SyncBadge(status, modifier)
     }
 }
 
 /** The shop photo, or a shop icon when there is none. */
 @Composable
 fun ShopThumbnail(photoPath: String?, size: Dp, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(16.dp)
     if (photoPath != null) {
         AsyncImage(
             model = File(photoPath),
-            contentDescription = "Shop front",
+            contentDescription = null, // decorative: the shop name is right next to it
             contentScale = ContentScale.Crop,
             modifier = modifier
                 .size(size)
@@ -180,11 +221,22 @@ fun ShopThumbnail(photoPath: String?, size: Dp, modifier: Modifier = Modifier) {
 
 private val timeFormat = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
 private val dayFormat = DateTimeFormatter.ofPattern("EEEE, d MMMM")
+private val shortDayFormat = DateTimeFormatter.ofPattern("EEE d MMM")
 
 fun formatTime(millis: Long): String =
     Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(timeFormat)
 
-fun formatToday(): String = LocalDate.now().format(dayFormat)
+/** The time alone for today, otherwise the day as well: "Tue 22 Dec, 5:40 pm". */
+fun formatWhen(millis: Long): String {
+    val time = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault())
+    return if (time.toLocalDate() == LocalDate.now()) {
+        time.format(timeFormat)
+    } else {
+        "${time.format(shortDayFormat)}, ${time.format(timeFormat)}"
+    }
+}
+
+fun formatDay(day: LocalDate): String = day.format(dayFormat)
 
 /** 5 decimal places is about 1 m, finer than any phone GPS fix. */
 fun VisitLocation.coordinates(): String = String.format(Locale.US, "%.5f, %.5f", latitude, longitude)

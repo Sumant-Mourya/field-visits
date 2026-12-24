@@ -28,6 +28,13 @@ class VisitRepository(
             dao.observeBetween(today.startMillis(zone), today.plusDays(1).startMillis(zone))
         }
 
+    /**
+     * Visits from earlier days that still haven't synced. Today's list alone would hide them, while
+     * they are still waiting on the phone.
+     */
+    fun observeEarlierNotSynced(zone: ZoneId = ZoneId.systemDefault()): Flow<List<Visit>> =
+        todayChanges(zone).flatMapLatest { today -> dao.observeNotSyncedBefore(today.startMillis(zone)) }
+
     suspend fun logVisit(
         shopName: String,
         outcome: Outcome,

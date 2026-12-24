@@ -3,6 +3,7 @@ package com.fieldvisits.app
 import android.content.Context
 import androidx.work.WorkManager
 import com.fieldvisits.app.data.AppDatabase
+import com.fieldvisits.app.data.AppPreferences
 import com.fieldvisits.app.data.PhotoStore
 import com.fieldvisits.app.data.VisitRepository
 import com.fieldvisits.app.location.LocationReader
@@ -20,6 +21,8 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
 
     private val database = AppDatabase.build(appContext)
+
+    val preferences = AppPreferences(appContext)
 
     val serverSettings = FakeServerSettingsStore(appContext)
     val fakeApi = FakeVisitApi(settings = { serverSettings.settings.value })

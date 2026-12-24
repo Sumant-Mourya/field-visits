@@ -2,6 +2,7 @@ package com.fieldvisits.app.ui.log
 
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
@@ -76,6 +77,10 @@ class LogVisitViewModel(
     var showErrors by savedStateHandle.saveable { mutableStateOf(false) }
         private set
     var isSaving by mutableStateOf(false)
+        private set
+
+    /** Counts Save taps that found a problem, so the form can scroll to the first one each time. */
+    var saveFailures by mutableIntStateOf(0)
         private set
 
     /** The file the camera app is writing into, while it is open. */
@@ -209,7 +214,10 @@ class LogVisitViewModel(
         val chosenOutcome = outcome
         val photo = photoPath
         val where = location
-        if (!errors.isValid || chosenOutcome == null || photo == null || where == null) return
+        if (!errors.isValid || chosenOutcome == null || photo == null || where == null) {
+            saveFailures++
+            return
+        }
         isSaving = true
         viewModelScope.launch {
             shrinkJob?.join()

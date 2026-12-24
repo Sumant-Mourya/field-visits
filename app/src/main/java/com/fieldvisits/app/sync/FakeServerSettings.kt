@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.updateAndGet
 
-/** Knobs for the fake server, set from the "Test the sync" panel. */
+/** Knobs for the fake server, set in Settings > Test the sync. */
 data class FakeServerSettings(
     val offline: Boolean = false,
     val failureRate: Float = 0.3f,

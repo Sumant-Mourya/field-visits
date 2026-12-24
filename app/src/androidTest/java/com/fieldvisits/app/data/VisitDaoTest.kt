@@ -93,6 +93,23 @@ class VisitDaoTest {
         db.close()
     }
 
+    @Test
+    fun earlierVisitsThatHaveNotSyncedAreFound() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val dao = db.visitDao()
+        dao.insert(visit("old-synced", createdAt = 100))
+        dao.insert(visit("old-waiting", createdAt = 200))
+        dao.insert(visit("old-rejected", createdAt = 300))
+        dao.insert(visit("today", createdAt = 1_500))
+        dao.markSynced("old-synced", at = 150)
+        dao.markRejected("old-rejected", error = "HTTP 400")
+
+        val earlier = dao.observeNotSyncedBefore(beforeMillis = 1_000).first()
+
+        assertEquals(listOf("old-rejected", "old-waiting"), earlier.map { it.id })
+        db.close()
+    }
+
     private fun visit(id: String, createdAt: Long) = Visit(
         id = id,
         shopName = "Shop $id",
