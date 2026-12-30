@@ -1,5 +1,6 @@
 package com.fieldvisits.app.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
@@ -18,7 +19,7 @@ enum class Outcome { ORDER_PLACED, FOLLOW_UP, NO_ORDER, SHOP_CLOSED }
  */
 enum class SyncStatus { PENDING, SYNCING, SYNCED, FAILED, REJECTED }
 
-@Entity(tableName = "visits", indices = [Index("createdAt"), Index("syncStatus")])
+@Entity(tableName = "visits", indices = [Index("createdAt"), Index("syncStatus"), Index("agentId")])
 data class Visit(
     /**
      * Made on the phone (a UUID), so a visit has its id before it ever reaches the server.
@@ -40,6 +41,11 @@ data class Visit(
     val syncAttempts: Int = 0,
     val lastSyncError: String? = null,
     val syncedAt: Long? = null,
+    /**
+     * The account that logged it. A phone can be shared, and a visit must never be shown to, or
+     * sent as, anyone else. Empty only for visits logged before version 3, when there were no accounts.
+     */
+    @ColumnInfo(defaultValue = "") val agentId: String = "",
 )
 
 /**

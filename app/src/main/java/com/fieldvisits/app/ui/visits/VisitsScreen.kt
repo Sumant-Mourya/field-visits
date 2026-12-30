@@ -1,8 +1,5 @@
 package com.fieldvisits.app.ui.visits
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -37,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.ReportProblem
@@ -82,7 +80,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,8 +89,10 @@ import coil.compose.AsyncImage
 import com.fieldvisits.app.data.Outcome
 import com.fieldvisits.app.data.SyncStatus
 import com.fieldvisits.app.data.Visit
+import com.fieldvisits.app.ui.common.DetailRow
 import com.fieldvisits.app.ui.common.OutcomePill
 import com.fieldvisits.app.ui.common.ShopThumbnail
+import com.fieldvisits.app.ui.common.StatTile
 import com.fieldvisits.app.ui.common.SyncBadge
 import com.fieldvisits.app.ui.common.SyncIndicator
 import com.fieldvisits.app.ui.common.accuracyLabel
@@ -101,17 +100,19 @@ import com.fieldvisits.app.ui.common.colors
 import com.fieldvisits.app.ui.common.coordinates
 import com.fieldvisits.app.ui.common.formatDay
 import com.fieldvisits.app.ui.common.formatWhen
+import com.fieldvisits.app.ui.common.openMap
 import com.fieldvisits.app.ui.theme.LightStatusBarIcons
 import com.fieldvisits.app.ui.theme.heroColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
-import java.time.LocalTime
 import kotlin.math.floor
 
 @Composable
 fun VisitsRoute(
+    name: String,
+    onOpenHistory: () -> Unit,
     onLogVisit: () -> Unit,
     onOpenSettings: () -> Unit,
     showSavedMessage: Boolean,
@@ -121,7 +122,9 @@ fun VisitsRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     VisitsScreen(
+        name = name,
         state = state,
+        onOpenHistory = onOpenHistory,
         showSavedMessage = showSavedMessage,
         onSavedMessageShown = onSavedMessageShown,
         onLogVisit = onLogVisit,
@@ -134,7 +137,9 @@ fun VisitsRoute(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VisitsScreen(
+    name: String,
     state: VisitsUiState,
+    onOpenHistory: () -> Unit,
     showSavedMessage: Boolean,
     onSavedMessageShown: () -> Unit,
     onLogVisit: () -> Unit,
@@ -187,7 +192,12 @@ fun VisitsScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(greeting(LocalTime.now().hour), style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "Hello, ${name.substringBefore(' ')}",
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(
                             formatDay(state.today),
                             style = MaterialTheme.typography.bodySmall,
@@ -198,6 +208,9 @@ fun VisitsScreen(
                 actions = {
                     IconButton(onClick = syncNow) {
                         SyncIcon(spinning = state.isSyncing)
+                    }
+                    IconButton(onClick = onOpenHistory) {
+                        Icon(Icons.Rounded.History, contentDescription = "Sent visits")
                     }
                     IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Rounded.Settings, contentDescription = "Settings")
@@ -280,12 +293,6 @@ fun VisitsScreen(
     }
 }
 
-private fun greeting(hour: Int): String = when (hour) {
-    in 5..11 -> "Good morning"
-    in 12..16 -> "Good afternoon"
-    else -> "Good evening"
-}
-
 @Composable
 private fun SyncIcon(spinning: Boolean) {
     val rotation = remember { Animatable(0f) }
@@ -323,7 +330,7 @@ private fun TodayHeader(state: VisitsUiState) {
             .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
     ) {
         AnimatedVisibility(visible = state.isOffline) {
-            OfflineNotice(simulated = state.offlineIsSimulated, modifier = Modifier.padding(bottom = 14.dp))
+            OfflineNotice(modifier = Modifier.padding(bottom = 14.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StatTile(value = "$total", label = if (total == 1) "Visit" else "Visits", modifier = Modifier.weight(1f))
@@ -370,22 +377,7 @@ private fun syncSummary(state: VisitsUiState): String {
 }
 
 @Composable
-private fun StatTile(value: String, label: String, modifier: Modifier = Modifier) {
-    Surface(
-        color = Color.White.copy(alpha = 0.12f),
-        contentColor = Color.White,
-        shape = RoundedCornerShape(18.dp),
-        modifier = modifier,
-    ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold))
-            Text(label, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.78f))
-        }
-    }
-}
-
-@Composable
-private fun OfflineNotice(simulated: Boolean, modifier: Modifier = Modifier) {
+private fun OfflineNotice(modifier: Modifier = Modifier) {
     val colors = SyncStatus.PENDING.colors()
     Surface(
         color = colors.container,
@@ -400,10 +392,7 @@ private fun OfflineNotice(simulated: Boolean, modifier: Modifier = Modifier) {
         ) {
             Icon(Icons.Rounded.WifiOff, contentDescription = null)
             Column {
-                Text(
-                    if (simulated) "No signal (simulated)" else "No signal",
-                    style = MaterialTheme.typography.titleSmall,
-                )
+                Text("No signal", style = MaterialTheme.typography.titleSmall)
                 Text(
                     "Keep logging. Visits are saved on this phone and sync when the network is back.",
                     style = MaterialTheme.typography.bodySmall,
@@ -671,29 +660,9 @@ private fun LocationDetail(visit: Visit) {
             }
         }
         if (location != null) {
-            TextButton(onClick = {
-                val label = Uri.encode(visit.shopName)
-                val geo = Uri.parse("geo:${location.latitude},${location.longitude}?q=${location.latitude},${location.longitude}($label)")
-                val web = Uri.parse("https://www.google.com/maps/search/?api=1&query=${location.latitude},${location.longitude}")
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, geo))
-                } catch (e: ActivityNotFoundException) {
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, web)) }
-                }
-            }) { Text("Open map") }
+            TextButton(onClick = { context.openMap(location.latitude, location.longitude, visit.shopName) }) {
+                Text("Open map")
+            }
         }
-    }
-}
-
-@Composable
-private fun DetailRow(label: String, value: String) {
-    Row(Modifier.padding(vertical = 6.dp)) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        Text(value, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End, modifier = Modifier.weight(1.4f))
     }
 }

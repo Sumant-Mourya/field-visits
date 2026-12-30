@@ -7,14 +7,15 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 /**
- * Version 2 added the visit's location. The migration is generated from the schemas kept in
- * app/schemas, and checked by MigrationTest, so visits saved by version 1 are kept on upgrade.
+ * Version 2 added the visit's location, and version 3 the account that logged it. The migrations
+ * are generated from the schemas kept in app/schemas, and checked by MigrationTest, so visits saved
+ * by an older version are kept on upgrade.
  */
 @Database(
     entities = [Visit::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 abstract class AppDatabase : RoomDatabase() {
 

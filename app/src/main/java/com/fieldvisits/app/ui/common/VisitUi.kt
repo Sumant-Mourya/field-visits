@@ -45,6 +45,8 @@ import coil.compose.AsyncImage
 import com.fieldvisits.app.data.Outcome
 import com.fieldvisits.app.data.SyncStatus
 import com.fieldvisits.app.data.VisitLocation
+import com.fieldvisits.app.team.Place
+import com.fieldvisits.app.team.place
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -61,6 +63,14 @@ val Outcome.label: String
         Outcome.NO_ORDER -> "No order"
         Outcome.SHOP_CLOSED -> "Shop closed"
     }
+
+/** "2 orders", "1 follow-up", "3 no order" */
+fun Outcome.countLabel(count: Int): String = "$count " + when (this) {
+    Outcome.ORDER_PLACED -> if (count == 1) "order" else "orders"
+    Outcome.FOLLOW_UP -> if (count == 1) "follow-up" else "follow-ups"
+    Outcome.NO_ORDER -> "no order"
+    Outcome.SHOP_CLOSED -> "closed"
+}
 
 val Outcome.icon: ImageVector
     get() = when (this) {
@@ -239,6 +249,8 @@ fun formatWhen(millis: Long): String {
 fun formatDay(day: LocalDate): String = day.format(dayFormat)
 
 /** 5 decimal places is about 1 m, finer than any phone GPS fix. */
-fun VisitLocation.coordinates(): String = String.format(Locale.US, "%.5f, %.5f", latitude, longitude)
+fun VisitLocation.coordinates(): String = place().coordinates()
+
+fun Place.coordinates(): String = String.format(Locale.US, "%.5f, %.5f", latitude, longitude)
 
 fun VisitLocation.accuracyLabel(): String = "±${accuracyMeters.roundToInt()} m"

@@ -13,9 +13,9 @@ class PhotoStoreTest {
     val folder = TemporaryFolder()
 
     @Test
-    fun `a 12 MP photo is cut to 1600 px on the long side, keeping its shape`() {
-        assertEquals(1600 to 1200, PhotoSizing.targetSize(4000, 3000))
-        assertEquals(1200 to 1600, PhotoSizing.targetSize(3000, 4000))
+    fun `a 12 MP photo is cut to 1280 px on the long side, keeping its shape`() {
+        assertEquals(1280 to 960, PhotoSizing.targetSize(4000, 3000))
+        assertEquals(960 to 1280, PhotoSizing.targetSize(3000, 4000))
     }
 
     @Test
@@ -25,10 +25,10 @@ class PhotoStoreTest {
 
     @Test
     fun `the photo is decoded at a fraction of its size but never below the target`() {
-        assertEquals(2, PhotoSizing.sampleSize(4000, 3000)) // decoded at 2000 px, then scaled to 1600
+        assertEquals(2, PhotoSizing.sampleSize(4000, 3000)) // decoded at 2000 px, then scaled to 1280
         assertEquals(4, PhotoSizing.sampleSize(8000, 6000))
-        assertEquals(1, PhotoSizing.sampleSize(3000, 2000))
-        assertEquals(1, PhotoSizing.sampleSize(1600, 1200))
+        assertEquals(1, PhotoSizing.sampleSize(2400, 1600))
+        assertEquals(1, PhotoSizing.sampleSize(1280, 960))
     }
 
     @Test

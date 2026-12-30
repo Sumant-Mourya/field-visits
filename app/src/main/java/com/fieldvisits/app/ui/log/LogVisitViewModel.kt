@@ -22,9 +22,14 @@ import com.fieldvisits.app.data.VisitRepository
 import com.fieldvisits.app.location.LocationProblem
 import com.fieldvisits.app.location.LocationReader
 import com.fieldvisits.app.location.LocationResult
+import com.fieldvisits.app.team.Shop
+import com.fieldvisits.app.team.farDistance
+import com.fieldvisits.app.team.place
+import com.fieldvisits.app.team.suggestShops
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import java.io.File
@@ -42,7 +47,11 @@ class LogVisitViewModel(
     private val repository: VisitRepository,
     private val photos: PhotoStore,
     private val locations: LocationReader,
+    shops: Flow<List<Shop>>,
 ) : ViewModel() {
+
+    /** The company's shops, for picking instead of typing. Also there with no signal. */
+    private var knownShops by mutableStateOf<List<Shop>>(emptyList())
 
     var shopName by savedStateHandle.saveable { mutableStateOf("") }
         private set
@@ -89,7 +98,19 @@ class LogVisitViewModel(
     private val savedEvents = Channel<Unit>(Channel.BUFFERED)
     val saved: Flow<Unit> = savedEvents.receiveAsFlow()
 
+    val shopSuggestions: List<Shop>
+        get() = suggestShops(shopName, knownShops, location?.place())
+
+    /** How far this is from where the shop is saved, if that's too far to be at the shop. */
+    val distanceFromShop: Double?
+        get() {
+            val here = location ?: return null
+            val shop = knownShops.firstOrNull { it.id == Shop.idFor(shopName) } ?: return null
+            return shop.farDistance(here.place(), here.accuracyMeters)
+        }
+
     init {
+        viewModelScope.launch { shops.collect { knownShops = it } }
         // Android killed the app while a fix was being taken: start it again.
         if (photoPath != null && location == null && locationProblem == null) locate()
         checkDevice()
@@ -245,6 +266,7 @@ class LogVisitViewModel(
                     container.repository,
                     container.photoStore,
                     container.locationReader,
+                    container.accounts.member?.let { container.team.shops(it.companyId) } ?: emptyFlow(),
                 )
             }
         }

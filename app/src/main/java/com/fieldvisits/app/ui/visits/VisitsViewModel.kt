@@ -11,7 +11,6 @@ import com.fieldvisits.app.data.SyncStatus
 import com.fieldvisits.app.data.Visit
 import com.fieldvisits.app.data.VisitRepository
 import com.fieldvisits.app.sync.ConnectivityObserver
-import com.fieldvisits.app.sync.FakeServerSettingsStore
 import com.fieldvisits.app.sync.SyncScheduler
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,9 +24,7 @@ data class VisitsUiState(
     val earlierNotSynced: List<Visit> = emptyList(),
     val today: LocalDate = LocalDate.now(),
     val loading: Boolean = true,
-    /** No network, or "no signal" switched on in Settings > Test the sync. */
     val isOffline: Boolean = false,
-    val offlineIsSimulated: Boolean = false,
     val isSyncing: Boolean = false,
 ) {
     val syncedCount: Int get() = visits.count { it.syncStatus == SyncStatus.SYNCED }
@@ -38,7 +35,6 @@ data class VisitsUiState(
 class VisitsViewModel(
     private val repository: VisitRepository,
     connectivity: ConnectivityObserver,
-    serverSettingsStore: FakeServerSettingsStore,
     private val scheduler: SyncScheduler,
 ) : ViewModel() {
 
@@ -46,17 +42,15 @@ class VisitsViewModel(
         repository.observeToday(),
         repository.observeEarlierNotSynced(),
         connectivity.isOnline,
-        serverSettingsStore.settings,
         scheduler.isSyncing,
-    ) { visits, earlier, online, settings, syncing ->
+    ) { visits, earlier, online, syncing ->
         VisitsUiState(
             visits = visits,
             earlierNotSynced = earlier,
             // Both lists emit again at midnight, so the date in the title moves on with them.
             today = LocalDate.now(),
             loading = false,
-            isOffline = !online || settings.offline,
-            offlineIsSimulated = online && settings.offline,
+            isOffline = !online,
             isSyncing = syncing,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VisitsUiState())
@@ -74,7 +68,6 @@ class VisitsViewModel(
                 VisitsViewModel(
                     repository = container.repository,
                     connectivity = container.connectivity,
-                    serverSettingsStore = container.serverSettings,
                     scheduler = container.syncScheduler,
                 )
             }

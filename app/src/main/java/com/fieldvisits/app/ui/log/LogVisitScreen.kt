@@ -13,6 +13,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,6 +69,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -86,6 +89,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -103,15 +108,22 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.fieldvisits.app.data.Outcome
+import com.fieldvisits.app.data.SyncStatus
 import com.fieldvisits.app.data.VisitLocation
 import com.fieldvisits.app.location.LocationProblem
+import com.fieldvisits.app.team.Place
+import com.fieldvisits.app.team.Shop
+import com.fieldvisits.app.team.distanceTo
+import com.fieldvisits.app.team.formatDistance
+import com.fieldvisits.app.team.place
 import com.fieldvisits.app.ui.common.accuracyLabel
 import com.fieldvisits.app.ui.common.colors
 import com.fieldvisits.app.ui.common.coordinates
 import com.fieldvisits.app.ui.common.icon
 import com.fieldvisits.app.ui.common.label
-import java.io.File
 import kotlinx.coroutines.launch
+import java.io.File
+import kotlin.math.roundToInt
 
 @Composable
 fun LogVisitRoute(
@@ -190,6 +202,8 @@ fun LogVisitRoute(
 
     LogVisitScreen(
         shopName = viewModel.shopName,
+        shopSuggestions = viewModel.shopSuggestions,
+        distanceFromShop = viewModel.distanceFromShop,
         outcome = viewModel.outcome,
         note = viewModel.note,
         photoPath = viewModel.photoPath,
@@ -243,6 +257,8 @@ fun LogVisitRoute(
 @Composable
 private fun LogVisitScreen(
     shopName: String,
+    shopSuggestions: List<Shop>,
+    distanceFromShop: Double?,
     outcome: Outcome?,
     note: String,
     photoPath: String?,
@@ -281,6 +297,15 @@ private fun LogVisitScreen(
             errors.outcome != null -> outcomeSection.bringIntoView()
             errors.note != null -> noteSection.bringIntoView()
         }
+    }
+
+    // While the shop's name is being typed, its card moves to the top, which leaves the most room
+    // for the suggestions under it. Otherwise the keyboard and Save bar cover them on a small phone.
+    val scrollState = rememberScrollState()
+    var shopSectionTop by remember { mutableIntStateOf(0) }
+    var isTypingShop by remember { mutableStateOf(false) }
+    LaunchedEffect(isTypingShop, scrollState.viewportSize) {
+        if (isTypingShop) scrollState.animateScrollTo(shopSectionTop)
     }
 
     val photoDone = photoPath != null && location != null
@@ -324,7 +349,7 @@ private fun LogVisitScreen(
                 .padding(padding)
                 .fillMaxSize()
                 .pointerInput(Unit) { detectTapGestures(onTap = { focusManager.clearFocus() }) }
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp, vertical = 4.dp),
         ) {
             if (deviceProblem != null) {
@@ -365,7 +390,9 @@ private fun LogVisitScreen(
                 title = "Shop",
                 done = shopName.isNotBlank(),
                 error = null,
-                modifier = Modifier.bringIntoViewRequester(shopSection),
+                modifier = Modifier
+                    .bringIntoViewRequester(shopSection)
+                    .onPlaced { shopSectionTop = it.positionInParent().y.roundToInt() },
             ) {
                 OutlinedTextField(
                     value = shopName,
@@ -381,8 +408,22 @@ private fun LogVisitScreen(
                         imeAction = ImeAction.Next,
                     ),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { isTypingShop = it.isFocused },
                 )
+                if (shopSuggestions.isNotEmpty()) {
+                    ShopSuggestions(
+                        shops = shopSuggestions,
+                        at = location?.place(),
+                        title = if (shopName.isBlank()) "Near you" else "Shops your team visits",
+                        onPick = {
+                            focusManager.clearFocus()
+                            onShopNameChange(it.name)
+                        },
+                    )
+                }
+                if (distanceFromShop != null) FarFromShopNote(shopName.trim(), distanceFromShop)
             }
 
             StepCard(
@@ -423,6 +464,61 @@ private fun LogVisitScreen(
                 )
             }
             Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+/** Shops to tap instead of typing, with how far away they are once the location is known. */
+@Composable
+private fun ShopSuggestions(shops: List<Shop>, at: Place?, title: String, onPick: (Shop) -> Unit) {
+    Column {
+        Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        shops.forEach { shop ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClickLabel = "Use this shop") { onPick(shop) }
+                    .heightIn(min = 48.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Storefront,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    shop.name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp),
+                )
+                if (at != null && shop.place != null) {
+                    Text(
+                        formatDistance(shop.place.distanceTo(at)),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A heads-up, not a block: shops move, and the first visit may have been saved in the wrong place. */
+@Composable
+private fun FarFromShopNote(shopName: String, meters: Double) {
+    val colors = SyncStatus.PENDING.colors()
+    Surface(color = colors.container, contentColor = colors.content, shape = RoundedCornerShape(14.dp)) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(20.dp))
+            Text(
+                "You're ${formatDistance(meters)} from where $shopName is saved. Check that it's the right shop. " +
+                    "You can still save, and the owner will see the distance.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
 }

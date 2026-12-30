@@ -8,7 +8,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
@@ -43,10 +41,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.fieldvisits.app.R
+import com.fieldvisits.app.ui.common.AppMark
 import com.fieldvisits.app.ui.theme.LightStatusBarIcons
 import com.fieldvisits.app.ui.theme.heroColors
 
@@ -104,7 +101,7 @@ fun WelcomeScreen(onGetStarted: () -> Unit) {
                         Feature(
                             icon = Icons.Rounded.CloudDone,
                             title = "Know what has been sent",
-                            body = "Each visit shows whether it has synced. Anything waiting retries on its own.",
+                            body = "Each visit shows whether it has reached your company. Anything waiting retries on its own.",
                         )
                     }
                 }
@@ -126,7 +123,7 @@ fun WelcomeScreen(onGetStarted: () -> Unit) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(20.dp))
                 }
                 Text(
-                    "You'll be asked for your location when you log your first visit.",
+                    "For field agents, and for the owners who run the team.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -136,26 +133,6 @@ fun WelcomeScreen(onGetStarted: () -> Unit) {
                 )
             }
         }
-    }
-}
-
-/** The launcher icon's white shop front, on a lighter tile of the green behind it. */
-@Composable
-private fun AppMark() {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(80.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color.White.copy(alpha = 0.14f)),
-    ) {
-        Icon(
-            painterResource(R.drawable.ic_launcher_foreground),
-            contentDescription = null,
-            tint = Color.White,
-            // The drawable has the adaptive-icon margin around it, so draw it larger than the tile.
-            modifier = Modifier.requiredSize(112.dp),
-        )
     }
 }
 

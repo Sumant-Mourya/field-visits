@@ -13,6 +13,14 @@ val uploadKey: Properties? = rootProject.file("keystore.properties").takeIf { it
     Properties().apply { file.inputStream().use(::load) }
 }
 
+// Which Firebase project the app talks to. firebase.properties stays out of git; without it the app
+// uses the Firebase emulators on this computer (see firebase/README.md). Naming the emulators' host
+// chooses them too, so the tests never run against the real project.
+val firebaseEmulatorHost: String? = providers.gradleProperty("firebaseEmulatorHost").orNull
+val firebaseProject: Properties? = rootProject.file("firebase.properties")
+    .takeIf { it.exists() && firebaseEmulatorHost == null }
+    ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
+
 android {
     namespace = "com.fieldvisits.app"
     compileSdk = 37
@@ -21,9 +29,20 @@ android {
         applicationId = "com.fieldvisits.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "2.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        val useEmulators = firebaseProject == null
+        buildConfigField("boolean", "FIREBASE_EMULATORS", useEmulators.toString())
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${firebaseProject?.getProperty("projectId") ?: "demo-field-visits"}\"")
+        buildConfigField("String", "FIREBASE_APP_ID", "\"${firebaseProject?.getProperty("appId") ?: "1:1:android:1"}\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"${firebaseProject?.getProperty("apiKey") ?: "emulator"}\"")
+        // 10.0.2.2 is this computer, seen from an Android emulator. For a phone on a cable, run
+        // `adb reverse tcp:8080 tcp:8080` and the same for 9099, and pass -PfirebaseEmulatorHost=127.0.0.1
+        buildConfigField("String", "FIREBASE_EMULATOR_HOST", "\"${firebaseEmulatorHost ?: "10.0.2.2"}\"")
+        // The emulators speak plain HTTP; the real servers never do.
+        manifestPlaceholders["usesCleartextTraffic"] = useEmulators.toString()
     }
 
     signingConfigs {
@@ -60,10 +79,19 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+        // Lets ScreensTest take pictures of the screens as a phone would draw them.
+        unitTests.all {
+            it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+            it.systemProperty("robolectric.logging", "stdout") // Android's log, in the test report
+        }
     }
 
+    // The database tests run both on the computer and on a device.
+    sourceSets["test"].kotlin.srcDir("src/sharedTest/java")
+    sourceSets["androidTest"].kotlin.srcDir("src/sharedTest/java")
     // MigrationTest reads the exported schemas to build a version 1 database and upgrade it.
-    sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
+    sourceSets["debug"].assets.srcDir("$projectDir/schemas")
 }
 
 ksp {
@@ -94,9 +122,23 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.coil.compose)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.coroutines.play.services)
+
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    // The database, photo, server and screen tests run on the computer, on Robolectric's Android.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.junit)
+    testImplementation(libs.androidx.test.runner)
+    testImplementation(libs.androidx.room.testing)
+    testImplementation(libs.androidx.work.testing)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.test.runner)

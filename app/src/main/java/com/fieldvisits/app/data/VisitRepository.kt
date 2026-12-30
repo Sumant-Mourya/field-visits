@@ -12,12 +12,16 @@ import java.time.ZoneId
 import java.util.UUID
 
 /**
- * The one place the app reads and writes visits. Every write goes to the database on the phone
- * first; the server only ever gets a copy, later, through [SyncScheduler].
+ * The one place an agent's own visits are read and written. Every write goes to the database on the
+ * phone first; the server gets its copy later, through [SyncScheduler].
+ *
+ * Everything here is for the agent who is signed in. If someone else signs in on the same phone,
+ * the first agent's unsent visits wait until they are back.
  */
 class VisitRepository(
     private val dao: VisitDao,
     private val scheduler: SyncScheduler,
+    private val agentId: () -> String?,
     private val now: () -> Long = System::currentTimeMillis,
 ) : SyncStore {
 
@@ -25,7 +29,7 @@ class VisitRepository(
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeToday(zone: ZoneId = ZoneId.systemDefault()): Flow<List<Visit>> =
         todayChanges(zone).flatMapLatest { today ->
-            dao.observeBetween(today.startMillis(zone), today.plusDays(1).startMillis(zone))
+            dao.observeBetween(agentId().orEmpty(), today.startMillis(zone), today.plusDays(1).startMillis(zone))
         }
 
     /**
@@ -33,7 +37,9 @@ class VisitRepository(
      * they are still waiting on the phone.
      */
     fun observeEarlierNotSynced(zone: ZoneId = ZoneId.systemDefault()): Flow<List<Visit>> =
-        todayChanges(zone).flatMapLatest { today -> dao.observeNotSyncedBefore(today.startMillis(zone)) }
+        todayChanges(zone).flatMapLatest { today ->
+            dao.observeNotSyncedBefore(agentId().orEmpty(), today.startMillis(zone))
+        }
 
     suspend fun logVisit(
         shopName: String,
@@ -50,13 +56,14 @@ class VisitRepository(
             photoPath = photoPath,
             location = location,
             createdAt = now(),
+            agentId = checkNotNull(agentId()) { "Visits can only be logged when signed in" },
         )
         dao.insert(visit)
         scheduler.syncNow()
         return visit
     }
 
-    override suspend fun unsynced(): List<Visit> = dao.unsynced()
+    override suspend fun unsynced(): List<Visit> = agentId()?.let { dao.unsynced(it) }.orEmpty()
     override suspend fun markSyncing(id: String) = dao.markSyncing(id)
     override suspend fun markSynced(id: String, at: Long) = dao.markSynced(id, at)
     override suspend fun markFailed(id: String, error: String) = dao.markFailed(id, error)
@@ -70,12 +77,21 @@ class VisitRepository(
     }
 
     suspend fun photoPaths(): Set<String> = dao.photoPaths().toSet()
+
+    /** Visits only on this phone so far, including any the server refused. */
+    suspend fun countNotSynced(): Int = agentId()?.let { dao.countNotSynced(it) } ?: 0
+
+    /** Called when an agent signs in: visits from before there were accounts become theirs. */
+    suspend fun adoptVisitsWithoutAgent(agentId: String) = dao.adoptVisitsWithoutAgent(agentId)
+
+    /** Called when an agent deletes their account. */
+    suspend fun deleteAll(agentId: String) = dao.deleteAll(agentId)
 }
 
-private fun LocalDate.startMillis(zone: ZoneId): Long = atStartOfDay(zone).toInstant().toEpochMilli()
+internal fun LocalDate.startMillis(zone: ZoneId): Long = atStartOfDay(zone).toInstant().toEpochMilli()
 
 /** Emits today's date, then the new date each midnight. */
-private fun todayChanges(zone: ZoneId): Flow<LocalDate> = flow {
+internal fun todayChanges(zone: ZoneId = ZoneId.systemDefault()): Flow<LocalDate> = flow {
     while (true) {
         val today = LocalDate.now(zone)
         emit(today)

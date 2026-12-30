@@ -1,0 +1,160 @@
+rules_version = '2';
+
+// Who can see and change what. The app hides what a role can't use, but these rules are what
+// enforces it: they run on the server for every read and write, whatever the caller is.
+//
+// - A field agent sees and adds only their own visits, in their own company.
+// - An owner sees everything in their own company, and nothing in any other.
+// - Only the owner puts agents on the team. Nobody can join by themselves.
+// - A visit can't be changed once it is stored, not even by the agent who logged it.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function companyPath(companyId) {
+      return /databases/$(database)/documents/companies/$(companyId);
+    }
+
+    function me() {
+      return get(userPath(request.auth.uid)).data;
+    }
+
+    // Removed agents keep their account, but stop being members.
+    function isMember(companyId) {
+      return signedIn() && exists(userPath(request.auth.uid))
+        && me().companyId == companyId && me().active == true;
+    }
+
+    function isOwner(companyId) {
+      return isMember(companyId) && me().role == 'owner';
+    }
+
+    function isAgent(companyId) {
+      return isMember(companyId) && me().role == 'agent';
+    }
+
+    function isText(value, min, max) {
+      return value is string && value.size() >= min && value.size() <= max;
+    }
+
+    function isPlace(data) {
+      return data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180;
+    }
+
+    match /users/{uid} {
+      // resource is null while an owner checks whether a new agent is on a team already.
+      allow get: if signedIn() && (request.auth.uid == uid
+        || resource == null || isOwner(resource.data.companyId));
+      allow list: if isOwner(resource.data.companyId);
+
+      // The role is settled here, once. Someone who signs up can only become the owner of a company
+      // they create in the same write. Agents can't add themselves: only the company's owner can.
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['name', 'email', 'role', 'companyId', 'active', 'createdAt'])
+        && isText(request.resource.data.name, 2, 60)
+        && isText(request.resource.data.email, 3, 254)
+        && request.resource.data.active == true
+        && request.resource.data.createdAt == request.time
+        && (startsCompany(uid) || isAddedByOwner());
+
+      function startsCompany(uid) {
+        return request.resource.data.role == 'owner'
+          && request.auth.uid == uid
+          && request.resource.data.email == request.auth.token.email
+          && !exists(companyPath(request.resource.data.companyId))
+          && getAfter(companyPath(request.resource.data.companyId)).data.ownerId == uid;
+      }
+
+      function isAddedByOwner() {
+        return request.resource.data.role == 'agent' && isOwner(request.resource.data.companyId);
+      }
+
+      // The only change anyone can make: an owner removing an agent, or letting them back in.
+      allow update: if isOwner(resource.data.companyId)
+        && resource.data.role == 'agent'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])
+        && request.resource.data.active is bool;
+
+      allow delete: if signedIn() && (request.auth.uid == uid
+        || (resource.data.role == 'agent' && isOwner(resource.data.companyId)));
+    }
+
+    match /companies/{companyId} {
+      allow get: if isMember(companyId);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['name', 'ownerId', 'createdAt'])
+        && isText(request.resource.data.name, 2, 60)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+      allow delete: if isOwner(companyId);
+
+      match /visits/{visitId} {
+        // resource is null when an agent's phone checks whether a retried visit already arrived.
+        allow get: if isOwner(companyId)
+          || (isAgent(companyId) && (resource == null || resource.data.agentId == request.auth.uid));
+        allow list: if isOwner(companyId)
+          || (isAgent(companyId) && resource.data.agentId == request.auth.uid);
+        allow create: if isAgent(companyId) && isVisit(request.resource.data);
+        allow update: if false;
+        allow delete: if isOwner(companyId);
+
+        function isVisit(data) {
+          return data.keys().hasOnly(['agentId', 'agentName', 'shopId', 'shopName', 'outcome', 'note',
+              'loggedAt', 'receivedAt', 'lat', 'lng', 'accuracy', 'locatedAt', 'photoHash'])
+            && data.agentId == request.auth.uid
+            && data.agentName == me().name
+            && isText(data.shopId, 1, 64)
+            && isText(data.shopName, 2, 80)
+            && data.outcome in ['ORDER_PLACED', 'FOLLOW_UP', 'NO_ORDER', 'SHOP_CLOSED']
+            && isText(data.note, 0, 500)
+            && data.loggedAt is timestamp
+            // The server's own clock: the phone can't choose this one.
+            && data.receivedAt == request.time
+            && isPlace(data)
+            && data.accuracy is number
+            && data.locatedAt is timestamp
+            && isText(data.photoHash, 64, 64);
+        }
+
+        // The photo and its thumbnail, apart from the visit so that lists and reports stay light.
+        match /photo/{size} {
+          allow get: if isOwner(companyId)
+            || (isAgent(companyId) && resource != null && resource.data.agentId == request.auth.uid);
+          allow create: if isAgent(companyId)
+            && size in ['full', 'thumb']
+            && request.resource.data.keys().hasOnly(['agentId', 'jpeg'])
+            && request.resource.data.agentId == request.auth.uid
+            && request.resource.data.jpeg is bytes
+            // Only together with its visit, in the same write. It can't be added or swapped later.
+            && !exists(/databases/$(database)/documents/companies/$(companyId)/visits/$(visitId))
+            && getAfter(/databases/$(database)/documents/companies/$(companyId)/visits/$(visitId)).data.agentId == request.auth.uid;
+          allow delete: if isOwner(companyId);
+        }
+      }
+
+      // The first visit to a shop adds it, with where it is. After that only the owner can move it.
+      match /shops/{shopId} {
+        allow read: if isMember(companyId);
+        allow create: if isMember(companyId)
+          && request.resource.data.keys().hasOnly(['name', 'lat', 'lng', 'createdBy', 'createdAt'])
+          && isText(request.resource.data.name, 2, 80)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && (isPlace(request.resource.data)
+            || (isOwner(companyId) && !request.resource.data.keys().hasAny(['lat', 'lng'])));
+        allow update: if isOwner(companyId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lat', 'lng'])
+          && isPlace(request.resource.data);
+        allow delete: if isOwner(companyId);
+      }
+    }
+  }
+}

@@ -3,4 +3,5 @@
     <files-path
         name="photos"
         path="photos/" />
+    <cache-path name="reports" path="reports/" />
 </paths>

@@ -37,8 +37,8 @@ class PhotoShrinkTest {
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
-        assertEquals("portrait now, 1600 px on the long side", 1200, bounds.outWidth)
-        assertEquals(1600, bounds.outHeight)
+        assertEquals("portrait now, 1280 px on the long side", 960, bounds.outWidth)
+        assertEquals(1280, bounds.outHeight)
         assertTrue("smaller file: $sizeBefore -> ${file.length()}", file.length() < sizeBefore)
         assertTrue("no temp file left behind", File(file.path + ".tmp").exists().not())
         file.delete()

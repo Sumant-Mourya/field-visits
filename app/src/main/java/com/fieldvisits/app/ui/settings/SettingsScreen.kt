@@ -2,111 +2,85 @@ package com.fieldvisits.app.ui.settings
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fieldvisits.app.BuildConfig
-import com.fieldvisits.app.sync.FakeServerSettings
+import com.fieldvisits.app.account.Member
+import com.fieldvisits.app.account.Role
+import com.fieldvisits.app.ui.account.DeleteAccountDialog
+import com.fieldvisits.app.ui.common.Initials
+import com.fieldvisits.app.ui.common.OutlinedPanel
+import com.fieldvisits.app.ui.common.PanelDivider
+import com.fieldvisits.app.ui.common.SectionTitle
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 private const val SOURCE_URL = "https://github.com/Sumant-Mourya/field-visits"
 private const val PRIVACY_URL = "$SOURCE_URL/blob/main/PRIVACY.md"
 
-@Composable
-fun SettingsRoute(
-    onBack: () -> Unit,
-    viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory),
-) {
-    val settings by viewModel.serverSettings.collectAsStateWithLifecycle()
-    val serverReceived by viewModel.serverReceived.collectAsStateWithLifecycle()
-    val rejectNext by viewModel.serverRejectsNext.collectAsStateWithLifecycle()
-    val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
-
-    SettingsScreen(
-        settings = settings,
-        serverReceived = serverReceived,
-        rejectNext = rejectNext,
-        isSyncing = isSyncing,
-        onBack = onBack,
-        onSyncNow = viewModel::syncNow,
-        onSimulatedOfflineChange = viewModel::setSimulatedOffline,
-        onFailureRateChange = viewModel::setFailureRate,
-        onRejectNextChange = viewModel::setRejectNext,
-    )
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    settings: FakeServerSettings,
-    serverReceived: Int,
-    rejectNext: Boolean,
-    isSyncing: Boolean,
+    member: Member,
     onBack: () -> Unit,
-    onSyncNow: () -> Unit,
-    onSimulatedOfflineChange: (Boolean) -> Unit,
-    onFailureRateChange: (Float) -> Unit,
-    onRejectNextChange: (Boolean) -> Unit,
+    viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(member)),
 ) {
+    val companyName by viewModel.companyName.collectAsStateWithLifecycle()
+    val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    // How many visits haven't been sent, while the sign-out question is open.
+    var signOutWithUnsent by rememberSaveable { mutableStateOf<Int?>(null) }
+    var deleteOpen by rememberSaveable { mutableStateOf(false) }
 
     fun openLink(url: String) {
         try {
@@ -140,148 +114,120 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 32.dp),
         ) {
-            SectionTitle("Sync")
-            SettingsCard {
-                ListItem(
-                    headlineContent = { Text("Sync now") },
-                    supportingContent = { Text("Send any visits still waiting on this phone") },
-                    leadingContent = { Icon(Icons.Rounded.Sync, contentDescription = null) },
-                    trailingContent = {
-                        if (isSyncing) CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+            SectionTitle("Account")
+            OutlinedPanel {
+                PlainRow(
+                    title = member.name,
+                    body = listOfNotNull(member.role.label, companyName).joinToString(" at ") + "\n" + member.email,
+                    leading = { Initials(member.name) },
+                )
+                PanelDivider()
+                PlainRow(
+                    title = "Sign out",
+                    icon = Icons.AutoMirrored.Rounded.Logout,
+                    onClick = {
+                        scope.launch { if (member.role == Role.AGENT) signOutWithUnsent = viewModel.countNotSent() else signOutWithUnsent = 0 }
                     },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable(enabled = !isSyncing, onClick = onSyncNow),
                 )
             }
 
-            SectionTitle("Test the sync")
-            Text(
-                "The server in this version is a demo inside the app. Use these to make uploads fail " +
-                    "and watch them retry.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-            SettingsCard {
-                SwitchRow(
-                    title = "Simulate no signal",
-                    body = "Every upload fails as if the phone were offline",
-                    icon = Icons.Rounded.WifiOff,
-                    checked = settings.offline,
-                    onCheckedChange = onSimulatedOfflineChange,
-                )
-                RowDivider()
-                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Server failure rate", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        Text(
-                            "${(settings.failureRate * 100).roundToInt()}%",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Slider(
-                        value = settings.failureRate,
-                        onValueChange = onFailureRateChange,
-                        valueRange = 0f..1f,
-                        steps = 9,
-                    )
-                    Text(
-                        "Half the failures are 503 errors. The other half save on the server but lose the reply, " +
-                            "to show that a retry does not create a duplicate.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (member.role == Role.AGENT) {
+                SectionTitle("Sync")
+                OutlinedPanel {
+                    ListItem(
+                        headlineContent = { Text("Sync now") },
+                        supportingContent = { Text("Send any visits still waiting on this phone") },
+                        leadingContent = { Icon(Icons.Rounded.Sync, contentDescription = null) },
+                        trailingContent = {
+                            if (isSyncing) CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable(enabled = !isSyncing, onClick = viewModel::syncNow),
                     )
                 }
-                RowDivider()
-                SwitchRow(
-                    title = "Reject the next upload",
-                    body = "The server answers 400. That visit is not retried until you send it again.",
-                    icon = Icons.Rounded.Block,
-                    checked = rejectNext,
-                    onCheckedChange = onRejectNextChange,
+            }
+
+            SectionTitle("Privacy")
+            OutlinedPanel {
+                PlainRow(
+                    title = "Who sees your data",
+                    body = if (member.role == Role.AGENT) {
+                        "Visits you log, with their photo, location and time, go to your company. Its owner sees them. " +
+                            "Other agents don't. Your location is only read while you log a visit."
+                    } else {
+                        "Only you see your team's visits. Each agent sees their own. The shop list is shared with the team."
+                    },
+                    icon = Icons.Rounded.Lock,
                 )
-                RowDivider()
-                ListItem(
-                    headlineContent = { Text("On the server") },
-                    supportingContent = {
-                        Text("$serverReceived ${if (serverReceived == 1) "visit" else "visits"} received since the app started")
-                    },
-                    leadingContent = {
-                        Icon(Icons.Rounded.CloudDone, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                PanelDivider()
+                LinkRow("Privacy policy", null, Icons.Rounded.PrivacyTip) { openLink(PRIVACY_URL) }
+                PanelDivider()
+                PlainRow(
+                    title = if (member.role == Role.OWNER) "Delete account and team" else "Delete account",
+                    icon = Icons.Rounded.DeleteForever,
+                    color = MaterialTheme.colorScheme.error,
+                    onClick = { deleteOpen = true },
                 )
             }
 
             SectionTitle("About")
-            SettingsCard {
-                ListItem(
-                    headlineContent = { Text("Your data stays on this phone") },
-                    supportingContent = {
-                        Text("Visits, photos and locations are kept on this phone. The demo server runs inside the app, so nothing is sent anywhere.")
-                    },
-                    leadingContent = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
-                RowDivider()
-                LinkRow("Privacy policy", null, Icons.Rounded.PrivacyTip) { openLink(PRIVACY_URL) }
-                RowDivider()
+            OutlinedPanel {
                 LinkRow("Source code", "github.com/Sumant-Mourya/field-visits", Icons.Rounded.Code) { openLink(SOURCE_URL) }
-                RowDivider()
-                ListItem(
-                    headlineContent = { Text("Version") },
-                    supportingContent = { Text(BuildConfig.VERSION_NAME) },
-                    leadingContent = { Icon(Icons.Rounded.Info, contentDescription = null) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                PanelDivider()
+                PlainRow(
+                    title = "Version",
+                    body = if (BuildConfig.FIREBASE_EMULATORS) "${BuildConfig.VERSION_NAME}, using the test server" else BuildConfig.VERSION_NAME,
+                    icon = Icons.Rounded.Info,
                 )
             }
         }
     }
-}
 
-@Composable
-private fun SectionTitle(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 2.dp),
-    )
-}
-
-@Composable
-private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(content = content)
+    signOutWithUnsent?.let { unsent ->
+        AlertDialog(
+            onDismissRequest = { signOutWithUnsent = null },
+            title = { Text("Sign out?") },
+            text = {
+                Text(
+                    when (unsent) {
+                        0 -> "You can sign in again at any time."
+                        1 -> "1 visit hasn't been sent yet. It stays on this phone, and is sent when you sign in here again."
+                        else -> "$unsent visits haven't been sent yet. They stay on this phone, and are sent when you sign in here again."
+                    },
+                )
+            },
+            confirmButton = { TextButton(onClick = viewModel::signOut) { Text("Sign out") } },
+            dismissButton = { TextButton(onClick = { signOutWithUnsent = null }) { Text("Cancel") } },
+        )
+    }
+    if (deleteOpen) {
+        DeleteAccountDialog(
+            role = member.role,
+            action = viewModel.deleting,
+            onDelete = viewModel::deleteAccount,
+            onDismiss = {
+                deleteOpen = false
+                viewModel.deleting.clearError()
+            },
+        )
     }
 }
 
 @Composable
-private fun RowDivider() {
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-}
-
-@Composable
-private fun SwitchRow(
+private fun PlainRow(
     title: String,
-    body: String,
-    icon: ImageVector,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    body: String? = null,
+    icon: ImageVector? = null,
+    color: Color = Color.Unspecified,
+    leading: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
 ) {
     ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = { Text(body) },
-        leadingContent = { Icon(icon, contentDescription = null) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
+        headlineContent = { Text(title, color = color) },
+        supportingContent = body?.let { { Text(it) } },
+        leadingContent = leading ?: icon?.let { { Icon(it, contentDescription = null, tint = if (color == Color.Unspecified) LocalContentColor.current else color) } },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
     )
 }
 

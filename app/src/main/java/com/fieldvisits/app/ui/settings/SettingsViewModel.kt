@@ -1,53 +1,52 @@
 package com.fieldvisits.app.ui.settings
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.fieldvisits.app.FieldVisitsApp
-import com.fieldvisits.app.sync.FakeServerSettings
-import com.fieldvisits.app.sync.FakeServerSettingsStore
-import com.fieldvisits.app.sync.FakeVisitApi
-import com.fieldvisits.app.sync.SyncScheduler
+import com.fieldvisits.app.AppContainer
+import com.fieldvisits.app.account.Member
+import com.fieldvisits.app.account.Role
+import com.fieldvisits.app.cloud.UserMessageException
+import com.fieldvisits.app.containerViewModel
+import com.fieldvisits.app.ui.common.UserAction
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
-class SettingsViewModel(
-    private val serverSettingsStore: FakeServerSettingsStore,
-    private val scheduler: SyncScheduler,
-    private val fakeApi: FakeVisitApi,
-) : ViewModel() {
+class SettingsViewModel(private val member: Member, private val container: AppContainer) : ViewModel() {
 
-    val serverSettings: StateFlow<FakeServerSettings> = serverSettingsStore.settings
-    val serverReceived: StateFlow<Int> = fakeApi.receivedCount
-    val serverRejectsNext: StateFlow<Boolean> = fakeApi.rejectNext
+    val deleting = UserAction(viewModelScope)
+
+    val companyName: StateFlow<String?> = container.team.company(member.companyId).map { it?.name }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     val isSyncing: StateFlow<Boolean> =
-        scheduler.isSyncing.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        container.syncScheduler.isSyncing.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
-    fun syncNow() = scheduler.syncNow()
+    fun syncNow() = container.syncScheduler.syncNow()
 
-    fun setRejectNext(reject: Boolean) = fakeApi.rejectNextUpload(reject)
+    suspend fun countNotSent(): Int = container.repository.countNotSynced()
 
-    fun setSimulatedOffline(offline: Boolean) {
-        serverSettingsStore.update { it.copy(offline = offline) }
-        // Coming back "online" should not wait out a back-off timer.
-        if (!offline) scheduler.syncNow()
-    }
-
-    fun setFailureRate(rate: Float) = serverSettingsStore.update { it.copy(failureRate = rate) }
-
-    companion object {
-        val Factory = viewModelFactory {
-            initializer {
-                val container = (this[APPLICATION_KEY] as FieldVisitsApp).container
-                SettingsViewModel(
-                    serverSettingsStore = container.serverSettings,
-                    scheduler = container.syncScheduler,
-                    fakeApi = container.fakeApi,
-                )
-            }
+    fun signOut() {
+        viewModelScope.launch {
+            container.cloudPhotos.clear()
+            container.accounts.signOut()
         }
     }
+
+    fun deleteAccount(password: String) = deleting.run {
+        if (password.isEmpty()) throw UserMessageException("Enter your password")
+        container.deleteAccount(member, password)
+    }
+
+    companion object {
+        fun factory(member: Member) = containerViewModel { SettingsViewModel(member, it) }
+    }
 }
+
+val Role.label: String
+    get() = when (this) {
+        Role.OWNER -> "Owner"
+        Role.AGENT -> "Field agent"
+    }

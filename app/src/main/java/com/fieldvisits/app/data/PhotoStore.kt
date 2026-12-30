@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.util.Log
 import android.net.Uri
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
@@ -33,11 +34,14 @@ class PhotoStore(private val context: Context) {
     /**
      * Makes a fresh camera photo small enough to send on a weak signal: at most
      * [PhotoSizing.MAX_SIDE] px on the long side, saved as a JPEG and turned upright. A 3–5 MB
-     * camera photo becomes a few hundred KB. If anything goes wrong the original is kept, because
+     * camera photo becomes 150 to 300 KB. If anything goes wrong the original is kept, because
      * a big photo is better than none.
      */
     suspend fun shrink(path: String) {
-        withContext(Dispatchers.IO) { runCatching { shrinkFile(File(path)) } }
+        withContext(Dispatchers.IO) {
+            runCatching { shrinkFile(File(path)) }
+                .onFailure { Log.w("PhotoStore", "Kept the photo at full size", it) }
+        }
     }
 
     /** Removes photos from forms that were never saved. See [deleteUnusedPhotos]. */
@@ -88,9 +92,9 @@ class PhotoStore(private val context: Context) {
 
 /** How big a stored photo is. Plain Kotlin, so it is unit-tested (PhotoStoreTest). */
 object PhotoSizing {
-    /** Plenty to recognise a shop front, and a few hundred KB as a JPEG. */
-    const val MAX_SIDE = 1600
-    const val JPEG_QUALITY = 85
+    /** Plenty to recognise a shop front, and 150 to 300 KB as a JPEG. */
+    const val MAX_SIDE = 1280
+    const val JPEG_QUALITY = 78
 
     /** The largest power of two to decode at that still leaves the long side at least [maxSide]. */
     fun sampleSize(width: Int, height: Int, maxSide: Int = MAX_SIDE): Int {

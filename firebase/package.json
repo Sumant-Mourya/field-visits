@@ -1,0 +1,15 @@
+{
+  "name": "field-visits-firebase",
+  "private": true,
+  "description": "Firestore rules for Field Visits, and their tests",
+  "type": "module",
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project demo-field-visits \"node --test test/rules.test.js\"",
+    "test:app": "firebase emulators:exec --only auth,firestore --project demo-field-visits \"node test/app.js\"",
+    "emulators": "firebase emulators:start --only auth,firestore --project demo-field-visits"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.0.0"
+  }
+}
