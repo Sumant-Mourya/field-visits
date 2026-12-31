@@ -4,7 +4,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
-  Bytes, Timestamp, collection, deleteDoc, doc, getDoc, getDocs, query, runTransaction,
+  Bytes, Timestamp, collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query, runTransaction,
   serverTimestamp, setDoc, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 
@@ -65,6 +65,29 @@ test('signed-out callers see nothing', async () => {
   await assertFails(getDoc(doc(db, 'companies/acme/visits/v1')));
   await assertFails(getDoc(doc(db, 'users/asha')));
   await assertFails(getDoc(doc(db, 'users/nobody')));
+});
+
+test('anyone can ask for newer versions of the app, but nobody can publish or change one', async () => {
+  await env.withSecurityRulesDisabled((admin) =>
+    setDoc(doc(admin.firestore(), 'updates/2.1.0'), { versionCode: 5, update: 'optional' }));
+  const newer = (db, most) => getDocs(query(collection(db, 'updates'), where('versionCode', '>', 4),
+    orderBy('versionCode', 'desc'), ...(most ? [limit(most)] : [])));
+  for (const db of [env.unauthenticatedContext().firestore(), as('asha'), as('owner')]) {
+    const found = await assertSucceeds(newer(db, 10));
+    if (found.size !== 1) throw new Error(`expected 1 update, got ${found.size}`);
+    await assertFails(newer(db));
+    await assertFails(updateDoc(doc(db, 'updates/2.1.0'), { update: 'compulsory' }));
+    await assertFails(setDoc(doc(db, 'updates/9.9.9'), { versionCode: 99, update: 'compulsory' }));
+    await assertFails(deleteDoc(doc(db, 'updates/2.1.0')));
+  }
+});
+
+test('what the developer decided about someone\'s updates can\'t be changed from a phone', async () => {
+  await env.withSecurityRulesDisabled((admin) =>
+    updateDoc(doc(admin.firestore(), 'users/asha'), { update: 'compulsory' }));
+  await assertFails(updateDoc(doc(as('asha'), 'users/asha'), { update: 'optional' }));
+  await assertFails(updateDoc(doc(as('owner'), 'users/asha'), { update: 'optional' }));
+  await assertSucceeds(updateDoc(doc(as('owner'), 'users/asha'), { active: false }));
 });
 
 test('an owner sees every visit and photo in their company', async () => {

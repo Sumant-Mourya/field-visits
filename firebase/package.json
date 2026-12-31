@@ -4,7 +4,7 @@
   "description": "Firestore rules for Field Visits, and their tests",
   "type": "module",
   "scripts": {
-    "test": "firebase emulators:exec --only firestore --project demo-field-visits \"node --test test/rules.test.js\"",
+    "test": "firebase emulators:exec --only firestore --project demo-field-visits \"node --test test/rules.test.js test/publish-update.test.js\"",
     "test:app": "firebase emulators:exec --only auth,firestore --project demo-field-visits \"node test/app.js\"",
     "emulators": "firebase emulators:start --only auth,firestore --project demo-field-visits"
   },

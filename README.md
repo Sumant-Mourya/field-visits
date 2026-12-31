@@ -180,21 +180,27 @@ A visit only counts if the agent was really at the shop, so the app makes a visi
 - **A removed agent is locked out at once**, on the server and in the app. Their visits stay.
 - **What is far, copied or mistimed is worked out on the owner's phone** (`TeamVisit.kt`) from what
   the server stored, so correcting a shop's place clears its warnings straight away.
+- **Updates are run from Firestore.** Each release has a document in `updates`, and changing one word
+  in it from `optional` to `compulsory` makes older versions ask for the update before anything else.
+  A phone where the app has crashed always has to take the next one. The app asks Google Play first,
+  so nobody is made to install something Play doesn't have yet, and it never asks with no signal or
+  in the middle of a visit. How to publish one is in [firebase/README.md](firebase/README.md#app-updates).
 - **The map** draws OpenStreetMap's tiles itself (`VisitMap.kt`), so it needs no key and adds nothing
   to the app's size. The **Excel file** is written by the app too (`Xlsx.kt`).
 
 ## Project layout
 
 ```
-app/src/main/java/com/fieldvisits/app/
+app/src/main/java/com/ganakya/fieldvisits/
   account/  AccountRepository (sign-in, companies, agents' accounts, deletion), Member
   cloud/    Cloud (Firebase set-up and where each document is), CloudErrors
   data/     Visit (Room entity), VisitDao, AppDatabase, VisitRepository, PhotoStore, AppPreferences
   location/ LocationReader (GPS and network asked together), LocationRules (which fix counts)
   sync/     SyncEngine, SyncWorker, SyncScheduler, VisitApi, FirestoreVisitApi, ConnectivityObserver
   team/     TeamRepository, TeamVisit (what is worth a look), Shop, CloudPhotos, Report, Xlsx
+  update/   UpdateRepository (which update to ask for), PlayStore (is it there yet), UpdateMemory, CrashWatch
   ui/       welcome/, account/, visits/ (the agent's day), log/ (the form), history/,
-            owner/ (today, visits, map, reports, team), settings/, common/, theme/
+            owner/ (today, visits, map, reports, team), settings/, update/, common/, theme/
   AppContainer.kt   hand-written dependency wiring
 app/src/test/        tests that run on the computer, some with Robolectric
 app/src/sharedTest/  database tests that run on the computer and on a device
@@ -206,7 +212,7 @@ firebase/            the rules, their tests, and how to set up the server
 
 ```bash
 cd firebase
-npm test                          # the security rules
+npm test                          # the security rules, and the command that publishes updates
 npm run test:app                  # the app's tests, with the Firebase emulators running for them
 
 ./gradlew test                    # the same app tests; those that need the server are skipped
@@ -215,9 +221,12 @@ npm run test:app                  # the app's tests, with the Firebase emulators
 
 | Test | What it checks |
 |---|---|
-| `rules.test.js` (17) | as an owner, an agent, a removed agent, another company and a stranger: who can read, add, change and delete what |
+| `rules.test.js` (19) | as an owner, an agent, a removed agent, another company and a stranger: who can read, add, change and delete what |
+| `publish-update.test.js` (4) | the document it adds, and that it never overwrites one |
 | `ScreensTest` (1, server) | the whole app, tapped through: an owner starts a company and creates an agent's account, the agent signs in with it and logs visits with the camera and GPS, the owner finds them on every tab. It also takes the screenshots above |
 | `OwnerAndAgentTest` (4, server) | a visit reaches the owner once, with its photo untouched, even if sent twice; a removed agent is locked out until let back in; adding an agent twice is safe, and one can't be taken from another company; deleting the owner's account deletes the company |
+| `UpdatesTest` (7, server) | the two update dialogs, tapped through: changing the word, a phone that crashed, one person treated differently; and that nobody is stopped before Play has the update, with no signal, or while filling in a visit |
+| `AppUpdateTest` (5), `UpdateMemoryTest` (3), `GooglePlayTest` (2) | when an update is compulsory; what counts as a crash; what Google Play answers |
 | `SyncEngineTest` (13) | upload and mark synced; retries; a lost reply doesn't duplicate; losing the connection stops the run; one bad visit doesn't block the rest; oldest first; a refused visit isn't retried until it's sent again |
 | `UploadErrorTest` (3) | which Firestore errors are retried, which mean no connection, and which are final |
 | `LocationRulesTest` (13) | which fixes count: fake GPS, a changed clock, old and vague fixes; and which of GPS and network is taken, and when |

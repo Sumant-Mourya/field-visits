@@ -1,8 +1,8 @@
 # Privacy policy: Field Visits
 
-Effective 30 December 2026.
+Effective 31 December 2026.
 
-Field Visits (`com.fieldvisits.app`) is an app for teams that visit shops, made by Sumant Mourya.
+Field Visits (`com.ganakya.fieldvisits`) is an app for teams that visit shops, made by Sumant Mourya.
 Field agents log their visits, and the owner of their company sees them. This policy explains what
 the app collects, who sees it, and how to delete it.
 
@@ -30,6 +30,10 @@ can't read it.
 - when it was logged, and when it reached the server.
 
 **Shops:** the name of each shop your team visits, and where it is, taken from the first visit.
+
+**Updates:** the app asks the developer's server and Google Play whether there is a newer version. If
+the app crashes, your phone remembers that it did, so that the next update is required there. That
+isn't sent to anyone.
 
 ## Who sees it
 

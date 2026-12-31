@@ -22,11 +22,11 @@ val firebaseProject: Properties? = rootProject.file("firebase.properties")
     ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
 
 android {
-    namespace = "com.fieldvisits.app"
+    namespace = "com.ganakya.fieldvisits"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.fieldvisits.app"
+        applicationId = "com.ganakya.fieldvisits"
         minSdk = 26
         targetSdk = 36
         versionCode = 4
@@ -39,7 +39,7 @@ android {
         buildConfigField("String", "FIREBASE_APP_ID", "\"${firebaseProject?.getProperty("appId") ?: "1:1:android:1"}\"")
         buildConfigField("String", "FIREBASE_API_KEY", "\"${firebaseProject?.getProperty("apiKey") ?: "emulator"}\"")
         // 10.0.2.2 is this computer, seen from an Android emulator. For a phone on a cable, run
-        // `adb reverse tcp:8080 tcp:8080` and the same for 9099, and pass -PfirebaseEmulatorHost=127.0.0.1
+        // `adb reverse tcp:8180 tcp:8180` and the same for 9199, and pass -PfirebaseEmulatorHost=127.0.0.1
         buildConfigField("String", "FIREBASE_EMULATOR_HOST", "\"${firebaseEmulatorHost ?: "10.0.2.2"}\"")
         // The emulators speak plain HTTP; the real servers never do.
         manifestPlaceholders["usesCleartextTraffic"] = useEmulators.toString()
@@ -127,6 +127,7 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
+    implementation(libs.play.app.update)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -1,6 +1,6 @@
 # Delete your Field Visits account
 
-This page is for the Field Visits app (`com.fieldvisits.app`), made by Sumant Mourya.
+This page is for the Field Visits app (`com.ganakya.fieldvisits`), made by Sumant Mourya.
 
 ## In the app
 

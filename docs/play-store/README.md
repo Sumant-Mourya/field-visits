@@ -36,7 +36,7 @@ Upload `app/build/outputs/bundle/release/app-release.aab`. With `keystore.proper
 is signed with your upload key; without it the build uses the debug key, which Play rejects.
 Turn on Play App Signing when the Console offers it.
 
-The package name, `com.fieldvisits.app`, can't change after the first upload. Change
+The package name, `com.ganakya.fieldvisits`, can't change after the first upload. Change
 `applicationId` in `app/build.gradle.kts` first if you want a different one.
 
 A phone that has the APK from the GitHub release must uninstall it before installing from Play,
@@ -139,7 +139,26 @@ None of it is processed only for a moment ("ephemerally"): it is stored. *Shared
 Google stores the data on the app's behalf, and an agent's visits go to their own company, which is
 what the app says it does and what the agent logs them for. Everything else on the form is **No**.
 
+The app also asks Google Play whether there is an update. For that, Google's library reads the
+phone's model details and the app's version, encrypted and not passed on
+([Google's page](https://developer.android.com/guide/playcore/in-app-updates), under *Data safety*).
+Google leaves it to each developer how to answer the form for this, so read that page first.
+
 ## 7. Testing before production
 
 A personal developer account made after November 2023 has to run a closed test first: at least 12
 testers, opted in for 14 days in a row. After that the Console lets you apply for production.
+
+## 8. Every new version
+
+1. Raise `versionCode` by one and set `versionName` in `app/build.gradle.kts`.
+2. Build the bundle (step 2) and upload it.
+3. In the `firebase` folder, tell people's phones about it:
+
+   ```powershell
+   node publish-update.js --notes "Faster map. Fixes the report totals."
+   ```
+
+Phones ask for it as soon as Google Play has it for them, not before. To make it compulsory, change
+the word `optional` to `compulsory` in the version's document in Firestore. More about both in
+[firebase/README.md](../../firebase/README.md#app-updates).

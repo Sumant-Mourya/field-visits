@@ -49,6 +49,14 @@ service cloud.firestore {
         && data.lng is number && data.lng >= -180 && data.lng <= 180;
     }
 
+    // Newer versions of the app. Phones ask for them before anyone signs in, so that a version whose
+    // sign-in is broken can be replaced too. Only the developer adds or changes them, in the
+    // Firebase console or with publish-update.js, which these rules don't apply to.
+    match /updates/{version} {
+      allow list: if request.query.limit <= 10;
+      allow write: if false;
+    }
+
     match /users/{uid} {
       // resource is null while an owner checks whether a new agent is on a team already.
       allow get: if signedIn() && (request.auth.uid == uid
@@ -78,6 +86,7 @@ service cloud.firestore {
       }
 
       // The only change anyone can make: an owner removing an agent, or letting them back in.
+      // So the developer's word about someone's updates (`update`) can't be changed from a phone.
       allow update: if isOwner(resource.data.companyId)
         && resource.data.role == 'agent'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])
